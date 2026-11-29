@@ -3,6 +3,16 @@
 Load this at the start of standard/deep mode. SKILL.md holds the compact version;
 this file is the authority when detail matters.
 
+## Research waves (v0.14)
+
+Wave I — core (Phases 1–9): answer the core question with evidence.
+Wave II — expansion (Phases 10–11): critique core findings, then research only the
+adjacent areas the real question needs.
+Wave III — assembly (Phases 12–13): synthesize, critique the answer, gap-fill within
+budget, finalize. A wave is not entered until the previous wave's findings are in the
+ledger. Quick mode: skip Wave II; run Pass 3 as a single checklist read with no
+gap-fill queries.
+
 ## Phase 1 — Understand the request
 
 Before searching anything, establish:
@@ -138,10 +148,40 @@ A dedicated pass BEFORE final synthesis — an independent evaluation of the res
 not a restatement of conclusions. See `references/fact-checking.md` for the full
 checklist. Log what was checked and what failed/downgraded.
 
-## Phase 10 — Synthesis
+## Phase 10 — Core critique (Pass 1)
+
+After fact-checking, before any expansion: re-read findings against the ledger using
+`references/critique-pass.md` Pass 1 (eight checks incl. steelman and falsifiability).
+Produce findings in the finding format; then decide Wave II from surviving gaps:
+adjacent areas that contribute to answering the real question (causes, mechanisms,
+comparisons, risks/practice, adjacent entities). One-sentence relevance trace per
+candidate — fail means cut. Quick mode ends the core wave at Phase 9.
+
+## Phase 11 — Adjacent-area expansion
+
+For each approved adjacent area (≤3 standard, ≤4 deep): mini-cycle — 2–3 targeted
+queries (Phase 3 perspectives), fetch ≤5 sources, ledger rows tagged [adjacent],
+mini fact-check + Pass 2 mini-critique. Delegatable per area via `delegate_task`;
+returned findings stay CLAIM until spot-checked. Costs count against the mode budget —
+on shortage drop areas tail-first and document. Adjacent findings enrich context; a
+core conclusion changes only through Phase 12's contradiction analysis.
+
+## Phase 12 — Synthesis
 
 Answer the ORIGINAL question; explain how findings relate; do not emit a string of
-source summaries. Follow `templates/final-report.md`. No new claims may appear in
+source summaries. Follow `templates/final-report.md`; adjacent context gets its own
+subsections, never mixed silently into core findings. No new claims may appear in
 Conclusions that are not established above. Citations sit next to the claims they
 support and point to fetched documents. State "verified through <date>". Run gates
-B–F and report them.
+B–G and report them.
+
+## Phase 13 — Answer critique, gap-fill, finalize
+
+Read the assembled draft as an adversary (`references/critique-pass.md` Pass 3; deep
+mode: optionally a fresh `delegate_task` given draft + ledger only, its output is a
+CLAIM). Every blocker/major finding gets an action: restructure/downgrade/remove
+immediately; `fix_action=query` goes to bounded gap-fill (≤5 targeted queries
+standard; ≤10 and ≤2 rounds deep) whose new evidence passes the ledger + fact-check
+before use. Converge (no blocker/major left) or exhaust budget — on exhaustion
+downgrade/remove affected claims and list them under Unresolved. Report the loop line
+(`critic loop: N findings, M fixed, K downgraded`); run Gate G before delivering.

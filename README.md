@@ -27,19 +27,20 @@
 skills/deep-research/
   SKILL.md                      # компактный (< read limit 20k), стандартные секции OWUI
   references/
-    research-methodology.md     # полная спецификация 10 фаз + query perspectives
+    research-methodology.md     # полная спецификация 13 фаз в 3 волнах + query perspectives
     source-evaluation.md        # иерархия источников, критерии, правила confidence
     fact-checking.md            # Phase-9 чеклист (universal / software / scientific)
     citation-policy.md          # механика цитирования OWUI v0.13.3 + анти-паттерны
+    critique-pass.md            # 3 критических прохода, finding-формат, gap-fill луп
     openwebui-integration.md    # верифицированные тулзы/env/провайдеры (v0.13.3)
-    research-completion-criteria.md  # гейты A–F, бюджет-политика
+    research-completion-criteria.md  # гейты A–G, бюджет-политика
   templates/                    # research-plan / evidence-ledger / final-report
   examples/                     # technical / comparative / current-information (учебные)
 ```
 
 Принципы: режимы quick/standard/deep с жёсткими бюджетами; snippet ≠ evidence
 (цитировать можно только `fetch_url`-страницы — так устроены citations в Native
-mode); ledger-строка на каждое утверждение; dedicated fact-check pass; гейты A–F
+mode); ledger-строка на каждое утверждение; dedicated fact-check pass; критика (core → ответ → добор); гейты A–G
 без имитации прохождения; отсутствующие инструменты — честная деградация, без
 «я поискал» когда поиска не было.
 

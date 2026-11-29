@@ -77,3 +77,10 @@ Every query states its purpose; never re-issue the same query with rewording onl
 - [ ] D — Contradictions: competing explanations evaluated
 - [ ] E — Verification: claims/dates/versions/citations fact-checked
 - [ ] F — Completion: answer supported by evidence, residual uncertainty transparent
+
+## Adjacent-area candidates (filled at Phase 10)
+
+One-sentence relevance trace required per candidate; candidates that fail the trace
+are cut, not researched.
+
+- <area> — trace: <how answering it serves the original question>

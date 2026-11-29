@@ -39,7 +39,7 @@ how much the claim is liked. Single-source critical claims cap at **medium**.
 |-------|---------------------------|---------------------------|--------------------------|--------------------------|
 | <topic> | <…> | <…> | version / methodology / scope / unresolved | <reasoning> |
 
-## Coverage check (run before Phase 10)
+## Coverage check (run before Phase 12)
 
 - Every research area from the plan maps to ≥1 row (or a documented gap).
 - Every critical conclusion cites rows, not search snippets.

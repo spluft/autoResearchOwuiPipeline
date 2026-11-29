@@ -1,4 +1,4 @@
-# Research Completion Criteria — gates A–F
+# Research Completion Criteria — gates A–G
 
 Evaluate gates explicitly and report them. If a gate cannot be satisfied, explain
 why — stating an honest "Gate C partial: primary spec paywalled" beats manufactured
@@ -51,13 +51,20 @@ green ticks.
 - Date-stamped: "research verified through <date>".
 - Epistemic tags intact (no FACT that is really CLAIM(source)).
 
+## Gate G — Critique
+
+- Pass 1 (core) and Pass 3 (answer) executed and logged; Pass 2 per gathered
+  adjacent area; findings reported as counts + dispositions, not vibes.
+- Every blocker/major fixed, downgraded or moved to Unresolved — none dropped.
+- Quick mode: Pass 3 mini-run (single checklist read, no queries) satisfies G.
+
 ## Mode-specific expectations (adaptive thresholds, not source quotas)
 
-- **Quick:** A, E (light: spot-check the single fact), F (concise) — answer + citation,
+- **Quick:** A, E (light: spot-check the single fact), F (concise), G (mini Pass 3) — answer + citation,
   primary preferred. B/C/D satisfied trivially by question shape; if not, upgrade.
-- **Standard:** A–F; coverage across all areas; at least one independent
+- **Standard:** A–G; coverage across all areas; at least one independent
   corroboration of the main finding; contradictions where they exist.
-- **Deep:** A–F with hardenings above (primary per critical claim, falsification
+- **Deep:** A–G with hardenings above (primary per critical claim, falsification
   round, explicit fact-check report, ledger shown or summarized).
 
 ## Budget exhaustion rule

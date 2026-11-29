@@ -2,6 +2,24 @@
 
 All notable changes to this repository. Format loosely follows Keep a Changelog.
 
+## [0.14.0] — 2026-11-29 — Deep Research Skill: three waves + critique
+
+### Added
+- Wave structure (Wave I core → Wave II adjacent expansion → Wave III assembly).
+- Phase 10 Core critique (Pass 1): 8-check adversarial review + adjacent-expansion
+  decision with one-sentence relevance trace per candidate.
+- Phase 11 Adjacent-area expansion: bounded mini-cycles (≤3 areas standard, ≤4 deep)
+  with per-area Pass 2 mini-critique; ledger rows tagged [adjacent].
+- Phase 13 Answer critique (Pass 3) + bounded gap-fill loop (≤5 targeted queries
+  standard; ≤10 and ≤2 rounds deep) with reported loop line.
+- `references/critique-pass.md`; Gate G «Critique» in completion criteria
+  (quick mode satisfies via mini Pass 3).
+
+### Changed
+- Synthesis renumbered Phase 10 → 12; gates reported B–G.
+- SKILL.md: expansion/gap-fill consume mode budgets; pitfalls «expansion drift»,
+  «critic theater»; validator OK (12,527 chars, 13 refs, 0 warnings).
+
 ## [Unreleased] — 2026-11-10
 
 ### Added — Deep Research Skill (`skills/deep-research/`)

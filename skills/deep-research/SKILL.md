@@ -7,7 +7,8 @@ description: Conducts disciplined multi-round research using search and page-fet
 
 Turns this chat into a research analyst: understands the real question, plans,
 searches with purpose, fetches and reads actual sources, keeps an evidence ledger,
-hunts contradictions, fact-checks, then writes a structured cited report.
+hunts contradictions, fact-checks, runs critic passes, then writes a structured
+cited report.
 
 It does NOT: invent sources, answer current-events questions from training memory,
 run heavy ceremony for trivia, or claim tools ran when they are not available.
@@ -36,6 +37,9 @@ Choose the least expensive mode that can reliably answer — never default to de
 User override: "quick research", "standard research", "deep research" set the mode
 explicitly. You may downgrade (state why) or upgrade once (state why); say so in one
 line before proceeding.
+
+Phase 11 (adjacent expansion) and the Phase 13 gap-fill round consume the budgets
+in this table.
 
 ## Prerequisites
 
@@ -135,13 +139,33 @@ versions, numbers, cited URLs resolve, quotes are from the fetched page, attribu
 correct. Software claims → official docs/source/issues of the EXACT version. Scientific
 → evidence ladder (meta-analysis > RCT > observational > expert opinion).
 `references/fact-checking.md`. Fix or downgrade every failure; report the pass.
+Skip Pass 1/expansion in quick mode — the core answer closes at this phase.
 
-**Phase 10 — Synthesize.** Structure the answer per `templates/final-report.md`:
-executive summary → main findings → detailed investigation (by area, not by source) →
-comparisons → contradictions & limitations → conclusions → recommendations (only if
-asked, tagged) → unresolved questions → numbered sources with dates and what each was
-used for. Citations sit next to the claims they support. State "verified through
-<date>". Gates B–F.
+**Phase 10 — Core critique (Pass 1).** Independent adversarial review of core
+findings BEFORE expanding: overclaiming vs ledger tier, single-source facts, missing
+counterargument, causal leaps, drift, hidden assumptions, falsifiability — plus the
+Wave-II decision: which adjacent areas the real question actually needs (one-sentence
+relevance trace each; failures cut). `references/critique-pass.md`.
+
+**Phase 11 — Adjacent-area expansion.** Per approved area (≤3 standard, ≤4 deep;
+skip in quick): mini-cycle 2–3 targeted queries → ≤5 fetches → ledger rows tagged
+[adjacent] → mini fact-check + Pass 2 mini-critique. Costs count against the mode
+budget; on shortage drop areas tail-first and document.
+
+**Phase 12 — Synthesize.** Structure the answer per `templates/final-report.md`:
+executive summary → main findings → adjacent context (if gathered, own subsections) →
+detailed investigation (by area, not by source) → comparisons → contradictions &
+limitations → conclusions → recommendations (only if asked, tagged) → unresolved
+questions → numbered sources with dates and what each was used for. Citations sit
+next to the claims they support. State "verified through <date>". Gates B–G.
+
+**Phase 13 — Answer critique & revision (Pass 3).** Read the draft as an adversarial
+reviewer: answer-first, summary integrity, strength match, visible contradictions,
+citation integrity, reader's-next-question. Blocker/major findings → bounded gap-fill
+round (≤5 targeted queries; ≤10 and ≤2 rounds in deep), revise, and report
+`critic loop: N findings, M fixed, K downgraded`.
+
+## Tool Usage Rules
 
 ## Tool Usage Rules
 
@@ -166,6 +190,8 @@ Detail and mode-specific expectations: `references/research-completion-criteria.
 - **D Contradictions** — competing explanations evaluated.
 - **E Verification** — fact-check pass executed.
 - **F Completion** — report traceable to ledger; residual uncertainty transparent.
+- **G Critique** — applicable critic passes executed; every blocker/major finding
+  fixed, downgraded or listed as unresolved.
 
 Deep mode additionally requires: primary source inspected for every critical claim,
 ≥1 falsification round executed, fact-check pass reported explicitly.
@@ -182,14 +208,18 @@ Deep mode additionally requires: primary source inspected for every critical cla
   versioned, or contested — verify live or label UNVERIFIED.
 - Citation laundering: citing a homepage for a specific claim, or attaching a source to
   a neighboring sentence it doesn't support.
-- Ceremony bloat: running the full 10-phase pipeline for "what year did X ship".
+- Ceremony bloat: running the full 13-phase pipeline for "what year did X ship".
   Quick mode exists.
 - Delegation without verification: a sub-agent's summary is CLAIM until checked.
 - Silent tool absence: never write "I searched" when `search_web` was unavailable.
+- Expansion drift: an adjacent area that is interesting but does not trace to the
+  original question — cut it, don't research it.
+- Critic theater: a critique pass that found nothing without inspecting specific
+  ledger rows is an unexecuted pass.
 
 ## Verification (one focused check before you finish)
 
 Pick your two most load-bearing conclusions; for each, name the ledger row and the
 exact fetched URL that establishes it. If you cannot, the report is not done — go back
-to Phase 7. Then confirm the citation panel/list contains only pages you actually
+to Phase 7 or the Phase 13 gap-fill loop. Then confirm the citation panel/list contains only pages you actually
 fetched.
