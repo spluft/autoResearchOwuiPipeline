@@ -123,3 +123,8 @@ Negative checks:
 - Not verified here (would require mutating prod): an end-to-end chat run against the
   live OWUI (creates a function in the production DB — left for the operator),
   actual search-engine quality, per-backend `response_format` support (handled by retry).
+
+
+## Prod status (2026-11-29)
+Installed in prod ns/owui via direct function-table insert (same row shape as nd-router).
+Update procedure: edit repo file -> `kubectl cp`/cat to pod -> re-run INSERT ... ON CONFLICT UPDATE (deploy script in git history of this session) -> `rollout restart`.

@@ -1,4 +1,13 @@
-"""Deep Research v1.0.0 — server-side multi-wave research pipe for Open WebUI v0.13.5.
+"""
+title: Deep Research
+author: spluft
+version: 1.0.0
+license: MIT
+description: >
+  Серверный deep research (13 фаз / 3 волны): план → поиск → фактчек →
+  смежные области → синтез → критик → добор. Read-only by construction.
+
+Deep Research v1.0.0 — server-side multi-wave research pipe for Open WebUI v0.13.5.
 
 Implements the deep-research methodology (13 phases / 3 waves) as a Pipe function:
   classify → Wave I (plan/search/fetch/ledger/fact-check) →

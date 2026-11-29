@@ -2,6 +2,16 @@
 
 All notable changes to this repository. Format loosely follows Keep a Changelog.
 
+## [1.0.0] - 2026-11-29
+### Deployed
+- `pipelines/deep_research.py` installed into prod OWUI (ns owui) as function `deep-research`,
+  type=pipe, is_active/is_global=true; loaded from DB, exposed to all users as model "Deep Research".
+- Valves: main_model=nd/gpt-oss-120b, cheap_model=nd/gpt-oss-20b, mode=auto.
+- E2E smoke (in-pod direct invoke, quick mode): structured report, sources, gates A-G,
+  critic-loop footer line, 1 search + 4 fetches.
+- Deployment notes: OWUI deploy pinned to node proxmox (nodeSelector) — pod had drifted to opi6
+  and began pulling the image over NFS.
+
 ## [0.14.0] — 2026-11-29 — Deep Research Skill: three waves + critique
 
 ### Added
