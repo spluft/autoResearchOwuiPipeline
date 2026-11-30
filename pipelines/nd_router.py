@@ -15,12 +15,15 @@ description: >
 import asyncio
 import hashlib as _hash
 import json as _json
+import logging
 import re
 import time as _time
 
 import aiohttp
 import requests
 from pydantic import BaseModel, Field
+
+log = logging.getLogger("nd_router")
 
 ADAPTER = "http://nd-adapter.owui.svc.cluster.local:8090"
 INTERNAL = "http://127.0.0.1:8080/api/chat/completions"
@@ -139,12 +142,12 @@ def _dr_directive(text):
     """(чистый текст, 'on'|'off'|None) по слэш-команде в начале сообщения."""
     if not text:
         return text, None
+    m = DR_OFF_RE.match(text)  # OFF раньше ON: '/dr-off' иначе матчится как '/dr'
+    if m:
+        return text[m.end():].strip(), "off"
     m = DR_ON_RE.match(text)
     if m:
         return text[m.end():].strip(), "on"
-    m = DR_OFF_RE.match(text)
-    if m:
-        return text[m.end():].strip(), "off"
     return text, None
 
 
@@ -520,25 +523,23 @@ class Pipe:
         fid = (self.valves.dr_function_id or "deep-research").strip()
         frow = await Functions.get_function_by_id(fid)
         if frow is None or not getattr(frow, "is_active", False):
+            log.warning("nd_router DR: frow missing/inactive id=%s frow=%s",
+                        fid, frow is not None)
             return None
-        mod = await get_function_module_by_id(__request__, fid)
-        if mod is None:
+        # OWUI кэш возвращает ИНСТАНС пайпа (module.Pipe()), класс берём через type()
+        shared = await get_function_module_by_id(__request__, fid)
+        cls = type(shared) if shared is not None else None
+        if cls is None or not callable(getattr(cls, "pipe", None)):
+            log.warning("nd_router DR: pipe class not usable: %r", shared)
             return None
-        cls = None
-        for obj in vars(mod).values():
-            if isinstance(obj, type) and callable(getattr(obj, "pipe", None)) \
-                    and hasattr(obj, "Valves"):
-                cls = obj
-                break
-        if cls is None:
-            return None
+        # новый экземпляр, чтобы не менять valves общего кэшированного инстанса
         inst = cls()
         try:
             db_valves = await Functions.get_function_valves_by_id(fid) or {}
             inst.valves = inst.Valves(
                 **{k: v for k, v in db_valves.items() if v is not None})
         except Exception:
-            inst.valves = getattr(mod, "valves", None) or inst.Valves()
+            inst.valves = getattr(shared, "valves", None) or inst.Valves()
         if dr_mode and dr_mode != "auto":
             try:
                 inst.valves.mode = dr_mode
@@ -547,10 +548,15 @@ class Pipe:
         inner_body = {"model": fid,
                       "messages": [{"role": "user", "content": query}],
                       "stream": False}
+        _t0 = _time.time()
+        log.info("nd_router DR: invoking %s pipe (mode=%s, timeout=%s)",
+                 fid, dr_mode, self.valves.dr_timeout)
         report = await asyncio.wait_for(
             inst.pipe(inner_body, __request__=__request__, __user__=__user__,
                       __event_emitter__=emitter),
             timeout=int(self.valves.dr_timeout or 540))
+        log.info("nd_router DR: %s pipe returned %s in %.1fs",
+                 fid, type(report).__name__, _time.time() - _t0)
         if hasattr(report, "__aiter__"):
             acc = ""
             async for chunk in report:
@@ -562,6 +568,7 @@ class Pipe:
             report = acc
         if isinstance(report, str) and report.strip():
             return report.strip()
+        log.warning("nd_router DR: empty/non-str report: %r", str(report)[:200])
         return None
 
     # ------- главный поток -------
@@ -633,6 +640,9 @@ class Pipe:
         want_dr = dr_pref == "on" or (dr_pref == "auto" and dr_enabled and deep_ok)
         if want_dr and dr_pref != "on" and not dr_enabled:
             want_dr = False
+        log.info("nd_router DR gate: domain=%s depth=%s dr_pref=%s dr_enabled=%s "
+                 "deep_ok=%s want_dr=%s", domain, depth, dr_pref, dr_enabled,
+                 deep_ok, want_dr)
         if want_dr:
             await self._status(__event_emitter__,
                                f"🧭 {domain}/{depth} → 🚀 Deep Research ({dr_mode})")
@@ -640,7 +650,10 @@ class Pipe:
                 report = await self._run_deep_research(
                     text or raw_text, __request__, __user__,
                     __event_emitter__, dr_mode)
+                log.info("nd_router DR result: report_len=%s",
+                         len(report) if report else None)
             except Exception:
+                log.exception("nd_router DR failed")
                 report = None
             if report:
                 note = f"🧭 {domain}/{depth} → 🚀 Deep Research ({dr_mode})"
