@@ -604,7 +604,7 @@ class ManifoldPipe:
         try:
             report, err = await self._run(__request__, user_dict, query, mode, budget, ctx, emit, lang)
         except Exception as e:  # never hard-fail mid-research
-            log.warning("deep_research: run aborted early: %s", type(e).__name__)
+            log.exception("deep_research: run aborted early: %s", type(e).__name__)
             ctx["gaps"].append(f"pipeline aborted early: {type(e).__name__}")
         if err:
             return err
@@ -748,8 +748,8 @@ class ManifoldPipe:
                         [{"role": "system", "content": "Mini-critique of an adjacent area (5 checks: relevance "
                           "trace to " + str(a.get("relevance_trace", ""))[:160] + "; no single-source load-bearing; "
                           "no overclaiming vs tier; recency; citations match. Reply ONLY JSON: "
-                          '{"issues":[{"row_id":0,"problem":"...","action":"keep|downgrade|drop"}]}'}],
-                         [{"role": "user", "content": adj_rows}],
+                          '{"issues":[{"row_id":0,"problem":"...","action":"keep|downgrade|drop"}]}'},
+                         {"role": "user", "content": adj_rows}],
                         fallback={"issues": []}, max_tokens=600)
                     if not failed2:
                         self._apply_factcheck(ctx, parsed2.get("issues") or [])
