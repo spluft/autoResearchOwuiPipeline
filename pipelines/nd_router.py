@@ -518,24 +518,27 @@ class Pipe:
         from open_webui.models.functions import Functions
         from open_webui.functions import get_function_module_by_id
         fid = (self.valves.dr_function_id or "deep-research").strip()
-        frow = Functions.get_function_by_id(fid)
+        frow = await Functions.get_function_by_id(fid)
         if frow is None or not getattr(frow, "is_active", False):
             return None
-        mod = get_function_module_by_id(fid)
+        mod = await get_function_module_by_id(__request__, fid)
         if mod is None:
             return None
         cls = None
         for obj in vars(mod).values():
-            if isinstance(obj, type) and callable(getattr(obj, "pipe", None)):
+            if isinstance(obj, type) and callable(getattr(obj, "pipe", None)) \
+                    and hasattr(obj, "Valves"):
                 cls = obj
                 break
         if cls is None:
             return None
         inst = cls()
         try:
-            inst.valves = inst.Valves(**(frow.valves or {}))
+            db_valves = await Functions.get_function_valves_by_id(fid) or {}
+            inst.valves = inst.Valves(
+                **{k: v for k, v in db_valves.items() if v is not None})
         except Exception:
-            inst.valves = inst.Valves()
+            inst.valves = getattr(mod, "valves", None) or inst.Valves()
         if dr_mode and dr_mode != "auto":
             try:
                 inst.valves.mode = dr_mode
