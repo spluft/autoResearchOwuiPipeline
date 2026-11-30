@@ -288,9 +288,11 @@ def _mem_sync(ws, peer, query):
         if not isinstance(data, list):
             return ""
         parts, total = [], 0
+        _SKIP = ("[INTERNAL NOTIFICATION", "[OUT-OF-BAND",
+                 "[SKILL_PRUNED]", "[CONTEXT COMPACTION")
         for item in data:
             c = (item.get("content") or "").strip().replace("\n", " ")
-            if not c:
+            if not c or c.startswith(_SKIP):
                 continue
             parts.append("- " + c[:400])
             total += len(c)

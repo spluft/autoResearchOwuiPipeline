@@ -105,3 +105,7 @@ All notable changes to this repository. Format loosely follows Keep a Changelog.
   («подбор товаров/напитков/хобби — не психология»). Причина: линейный вызов
   нестабилен — чайный запрос живьём улетел в psychology/light и DR не запустился.
   После фикса 5/5 прогонов = research/medium. Прод md5 27f4ff886b8d9bb7fdfb2ab5292ba062.
+- Honcho read-side hygiene: _mem_sync skips gateway-internal stubs
+  ("[INTERNAL NOTIFICATION", "[OUT-OF-BAND", "[SKILL_PRUNED]", "[CONTEXT COMPACTION")
+  that Hermes TG stores under the user peer — keeps unified per-person memory
+  (user design) but out of OWUI prompt context. Prod md5 в выводе.
