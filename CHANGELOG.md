@@ -109,3 +109,6 @@ All notable changes to this repository. Format loosely follows Keep a Changelog.
   ("[INTERNAL NOTIFICATION", "[OUT-OF-BAND", "[SKILL_PRUNED]", "[CONTEXT COMPACTION")
   that Hermes TG stores under the user peer — keeps unified per-person memory
   (user design) but out of OWUI prompt context. Prod md5 в выводе.
+- nosearch mode now also suppresses Deep Research (DR has its own search
+  backend and previously ignored the mode gate). Verified: same tea query in
+  nd-router.nosearch -> no DR, 19.9s, pure-model answer. Prod md5 d60ba1f7.

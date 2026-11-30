@@ -2039,6 +2039,9 @@ class ManifoldPipe:
         want_dr = dr_pref == "on" or (dr_pref == "auto" and dr_enabled and deep_ok)
         if want_dr and dr_pref != "on" and not dr_enabled:
             want_dr = False
+        if mode == "nosearch" and dr_pref != "on":
+            # "без поиска" = без сети вообще: DR со своим бэкендом поиска тоже гасим
+            want_dr = False
         log.info("nd_router DR gate: domain=%s depth=%s dr_pref=%s dr_enabled=%s "
                  "deep_ok=%s want_dr=%s (allow-reason=deep_research_gate, "
                  "deny-reason=%s)", domain, depth, dr_pref, dr_enabled,
