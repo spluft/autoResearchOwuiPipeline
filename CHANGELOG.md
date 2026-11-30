@@ -76,3 +76,15 @@ All notable changes to this repository. Format loosely follows Keep a Changelog.
 - `shim/` (app.py, test_app.py, Dockerfile, deployment.yaml, requirements.txt,
   runserver.py) and `docs/00–03, plan, report` untouched — zero diff. Baseline
   `pytest shim/test_app.py`: 12 passed (re-confirmed 2026-11-10 after skill work).
+
+
+## v4.0.0 (2026-11-30) — Авто Режим v4: merged single-pipe (nd-router + embedded Deep Research)
+- pipelines/nd_router_v4.py: единый самодостаточный пайп «Авто Режим v4.0.0» — DR-движок встроен
+  (DeepResearchEngine), function-to-function вызов удалён (нет dr_function_id/двойного хопа).
+- v4 improvements: параллельные волны I/II (asyncio.gather + semaphore dr_concurrency 2..8,
+  45s на страницу), clarify-раунд (dr_clarify auto|off, маркер [[DR-CLARIFY]], 1 раунд),
+  citation pass (механический strip [n] без fetched-url + cheap-JSON drop pass),
+  метрики в футере (timing по фазам + токены), effort-scaling/source-quality в P_PLANNER,
+  search_budget_month (legacy search_budget_day fallback), log.info на всех DR-гейтах.
+- deep_research.py остаётся как standalone-функция для селектора моделей; прод nd-router
+  будет переведён на v4 после канареечных live-проб (canary id nd-router-canary).
