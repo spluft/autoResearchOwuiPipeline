@@ -220,6 +220,21 @@ def _extract_drq(body):
     return None, None
 
 
+def _last_assistant_has_plan(body):
+    """True, если ПОСЛЕДНЕЕ сообщение ассистента — это план-бриф (маркер DR-PLAN).
+    Строго по последнему, чтобы старый план из глубокой истории не перехватывал
+    обычные сообщения."""
+    for m in reversed(body.get("messages") or []):
+        if m.get("role") != "assistant":
+            continue
+        c = m.get("content")
+        if isinstance(c, list):
+            c = " ".join(p.get("text", "") for p in c
+                         if isinstance(p, dict) and p.get("type") == "text")
+        return bool(isinstance(c, str) and PLAN_RE.search(c))
+    return False
+
+
 def _prev_user_text(body):
     """Текст предпоследнего (оригинального) сообщения пользователя — для
     склейки «исходный запрос | уточнение: ответ» после DR-clarify."""
@@ -2229,7 +2244,12 @@ class ManifoldPipe:
         deep_ok = domain == "research" and (
             depth == "heavy" or (trigger == "medium" and depth == "medium"))
         want_dr = dr_pref == "on" or (dr_pref == "auto" and dr_enabled and deep_ok)
-        if want_dr and dr_pref != "on" and not dr_enabled:
+        # v5: ответ на план-бриф (подтверждение/правки) — явное DR-намерение,
+        # не зависит от классификатора: «ок» само по себе light.
+        plan_reply = bool(_last_assistant_has_plan(body) and _extract_drq(body)[0])
+        if plan_reply:
+            want_dr = True
+        if want_dr and dr_pref != "on" and not dr_enabled and not plan_reply:
             want_dr = False
         if mode == "nosearch" and dr_pref != "on":
             # "без поиска" = без сети вообще: DR со своим бэкендом поиска тоже гасим
@@ -2240,6 +2260,7 @@ class ManifoldPipe:
                  deep_ok, want_dr, "none" if want_dr else
                  ("user_pref_off" if dr_pref == "off" else
                   "valve_off_or_trigger_off" if not dr_enabled else
+                  "plan_reply" if plan_reply else
                   "not_deep_research"))
         if want_dr:
             await self._status(__event_emitter__,
