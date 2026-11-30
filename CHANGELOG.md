@@ -88,3 +88,10 @@ All notable changes to this repository. Format loosely follows Keep a Changelog.
   search_budget_month (legacy search_budget_day fallback), log.info на всех DR-гейтах.
 - deep_research.py остаётся как standalone-функция для селектора моделей; прод nd-router
   будет переведён на v4 после канареечных live-проб (canary id nd-router-canary).
+
+
+### classifier tweak (2026-11-30, live)
+- QUESTIONS.domain.research критерии расширены: «подбор и рекомендации (чай/товар/книга/хобби,
+  идеи подарков) — если опираемся на реальный ассортимент, цены и отзывы». Такие вопросы
+  теперь получают domain=research и при depth>=medium сами уходят в Deep Research
+  (проверено живьём: «какой ещё чай» -> research/medium/personal; чат и матмодель не изменились).
