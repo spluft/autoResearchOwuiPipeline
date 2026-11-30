@@ -837,7 +837,12 @@ class DeepResearchEngine:
 
     async def _llm_json(self, request, user_dict, model_id, messages, fallback,
                         temperature=0.1, max_tokens=1600, effort=""):
-        """Strict-JSON LLM call. Parse failure → (fallback, True-flagged-by-caller)."""
+        """Strict-JSON LLM call. Parse failure → (fallback, True-flagged-by-caller).
+        v5-rc2: для дешёвой модели включаем reasoning_effort=low — gpt-oss-20b на
+        больших контекстах сжигает бюджет размышлением и обрезает JSON на середине
+        (источник систематических json_failed в проде). _llm умеет ретрай без effort."""
+        if not effort and model_id and model_id == getattr(self.cfg, "cheap_model", ""):
+            effort = "low"
         raw = await self._llm(request, user_dict, model_id, messages,
                               json_mode=True, temperature=temperature, max_tokens=max_tokens,
                               effort=effort)
