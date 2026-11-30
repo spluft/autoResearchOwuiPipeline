@@ -200,6 +200,9 @@ Deep mode additionally requires: primary source inspected for every critical cla
 
 - Snippet-as-evidence: the most common failure. Titles and snippets are discovery
   material only.
+- Plan skip: in standard/deep on surfaces with a plan-approval round (v5), research
+  started without a user-approved brief — the scope the user edits before budget spend
+  is the point; never treat their edits as optional.
 - Circular sourcing: five blogs citing one press release = one weak source. Trace to
   the origin.
 - Version drift: answering about "v2" while the primary doc describes "v3". Pin
@@ -207,7 +210,10 @@ Deep mode additionally requires: primary source inspected for every critical cla
 - Confident memory: training knowledge presented as current fact. For anything dated,
   versioned, or contested — verify live or label UNVERIFIED.
 - Citation laundering: citing a homepage for a specific claim, or attaching a source to
-  a neighboring sentence it doesn't support.
+  a neighboring sentence it doesn't support. Before writing the report, adjudicate every
+  cited row: does the stored quote ESTABLISH the claim (supports), merely relate to it
+  (insufficient -> downgrade confidence), or oppose it (contradicted -> low + caveats)?
+  Formal citation validity is cheap; actual support is the bar.
 - Ceremony bloat: running the full 13-phase pipeline for "what year did X ship".
   Quick mode exists.
 - Delegation without verification: a sub-agent's summary is CLAIM until checked.

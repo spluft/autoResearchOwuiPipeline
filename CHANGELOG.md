@@ -2,6 +2,39 @@
 
 All notable changes to this repository. Format loosely follows Keep a Changelog.
 
+## [1.1.0-rc1] — 2026-11-30 — v5 Auto-Mode branch (feat/dr-v5-plan-review-support, NOT deployed)
+
+Deep-research parity with ChatGPT Deep Research + thinking, per the three agreed criteria:
+editable research brief, claim-source verification, OWUI-native features.
+
+### Added — `pipelines/nd_router_v4.py` (v5 in-place; new valves safe-by-default)
+- **Plan review (Phase 3.6)**: standard/deep pause after planning and emit a readable
+  research brief (target, key questions, areas + planned queries, forbidden assumptions,
+  budget). Original query rides back in a hidden `[[DR-PLAN]]<!--DRQ:b64-->` comment, so the
+  clarify -> plan -> confirm chain is stateless-safe; "ok" = approved, anything else =
+  binding plan edits (P_PLANNER honors them). One round; valve `dr_plan_review` auto|off.
+- **Support pass (Phase 7.5)**: separate adjudication claim-quote (cheap model, <=48 rows,
+  batches of 12): supports / insufficient / contradicted. insufficient -> confidence
+  downgrade; contradicted -> low + contradiction row + surfaced in synthesis and gates
+  footer. Attacks the measured industry gap: actual citation support 39-77% vs >94% formal
+  citation validity.
+- **Thinking (`dr_thinking` valve, default medium)**: reasoning_effort passthrough for
+  synthesis + critic calls; non-200 retry drops the param (backend-safe).
+- Clarify/plan markers now scan last 4 assistant messages (chain-safe).
+
+### Changed
+- Synthesis prompt: support=insufficient|contradicted claims are never presented as
+  established (caveats/contradictions only). Gates footer gained the support-pass line.
+
+### Skill (`skills/deep-research`, validator green)
+- Methodology: Phase 3.6 plan approval, Phase 7.5 support adjudication; ledger template
+  support statuses; SKILL.md citation-laundering rule (quote must ESTABLISH the claim),
+  plan-skip pitfall.
+
+### Verified
+- py_compile OK; standalone import; unit checks: DRQ roundtrip (UTF-8/special chars),
+  plan-ok regex, brief formatting, support verdict application, marker blob scan.
+
 ## [1.0.0] - 2026-11-29
 ### Deployed
 - `pipelines/deep_research.py` installed into prod OWUI (ns owui) as function `deep-research`,

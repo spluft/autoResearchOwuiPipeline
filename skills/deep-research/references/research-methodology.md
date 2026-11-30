@@ -75,6 +75,14 @@ Do not repeat a query with cosmetic rewording. If a query returns junk, change t
 perspective, not the adjectives. Include at least one **falsification query** per
 critical claim — search for evidence the claim is WRONG.
 
+## Phase 3.6 — Plan approval (v5)
+
+In standard/deep modes the pipeline shows the user an editable research brief before
+spending the fetch budget: target, key questions, areas with planned queries, forbidden
+assumptions, mode/budget limits. The user confirms ("ok") or edits scope; edits are
+binding instructions for the re-planned search. One approval round per research; the
+approved direction must survive re-planning. If the surface has no approval round, skip.
+
 ## Phase 4 — Initial discovery
 
 Run the first round. For each hit judge: relevance to the actual question, authority
@@ -131,6 +139,16 @@ apparent contradiction is just a version difference.
 Stop when additional searches are unlikely to materially change the conclusion, or
 when remaining gaps are explicitly documented. Respect mode budgets (SKILL.md table);
 budget exhaustion forces "document gaps and conclude", not silent overrun.
+
+## Phase 7.5 — Support adjudication (v5)
+
+Before contradiction analysis, re-check each ledger row that has a quote: does the quote
+actually establish the claim, or is it merely topically related? Mark every cited row
+`supports` / `insufficient` / `contradicted`. A claim more specific than its quote is
+`insufficient`, not `supports`. Downgrade confidence for `insufficient`, cap
+`contradicted` at low and route both into the contradiction table or documented gaps.
+This pass exists because formally valid citations are usually not actually supportive:
+real citation-support rates in deep-research systems measure 39–77%, not 100%.
 
 ## Phase 8 — Contradiction analysis
 

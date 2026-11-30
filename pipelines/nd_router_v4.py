@@ -15,6 +15,7 @@ description: >
 """
 
 import asyncio
+import base64 as _b64
 import hashlib as _hash
 import json as _json
 import logging
@@ -85,6 +86,16 @@ DR_OFF_RE = re.compile(r"^\s*/(dr-off|fast|no-dr|быстро|др-офф)\b[:\s
 # маркер уточняющего раунда Deep Research (в конце сообщения ассистента)
 CLARIFY_MARKER = "[[DR-CLARIFY]]"
 CLARIFY_RE = re.compile(r"\[\[DR-CLARIFY\]\]")
+
+# v5: маркер утверждения плана (plan review). Рядом кладём скрытый HTML-комментарий
+# <!--DRQ:base64url(запроса|режима)--> — по нему восстанавливаем запрос после
+# подтверждения/правок плана (цепочка clarify->plan иначе теряет оригинал).
+PLAN_MARKER = "[[DR-PLAN]]"
+PLAN_RE = re.compile(r"\[\[DR-PLAN(?:\s+q=[A-Za-z0-9_\-]+)?\]\]")
+DRQ_RE = re.compile(r"<!--DRQ:([A-Za-z0-9_\-]+?)-->")
+PLAN_OK_RE = re.compile(
+    r"^\s*(ок|окей|да|давай|го|go|запускай|старт|стартуем|поехали|подтверждаю"
+    r"|план ок|утверждаю)[!.\s]*$", re.IGNORECASE)
 
 # --- Honcho ---
 WS_MAP = {
@@ -172,6 +183,41 @@ def _has_clarify_marker(body):
                 return False
             return bool(CLARIFY_RE.search(c))
     return False
+
+
+def _recent_assistant_blob(body, limit=4):
+    """Склеенный текст последних `limit` сообщений ассистента — для поиска
+    маркеров DR (clarify/plan) через многоходовую цепочку."""
+    texts = []
+    for m in reversed(body.get("messages") or []):
+        if m.get("role") != "assistant":
+            continue
+        c = m.get("content")
+        if isinstance(c, list):
+            c = " ".join(p.get("text", "") for p in c
+                         if isinstance(p, dict) and p.get("type") == "text")
+        if isinstance(c, str) and c:
+            texts.append(c)
+        if len(texts) >= limit:
+            break
+    return "\n\n".join(reversed(texts))
+
+
+def _extract_drq(body):
+    """Из последнего сообщения ассистента с маркером плана достаёт скрытый
+    запрос <!--DRQ:b64--> -> (query, mode_hint) или (None, None)."""
+    blob = _recent_assistant_blob(body)
+    m = DRQ_RE.search(blob)
+    if m:
+        try:
+            tok = m.group(1)
+            tok += "=" * (-len(tok) % 4)  # rstrip("=") при编码, восстанавливаем паддинг
+            raw = _b64.urlsafe_b64decode(tok.encode("ascii")).decode("utf-8", "ignore")
+            q, _, hint = raw.partition("\x00")
+            return (q.strip() or None), (hint.strip() or "auto")
+        except Exception:
+            return None, None
+    return None, None
 
 
 def _prev_user_text(body):
@@ -525,6 +571,16 @@ class ClarifyRequest:
         self.questions = [str(q).strip() for q in questions if str(q).strip()][:2]
 
 
+class PlanReview:
+    """v5: сигнал движка: показать пользователю план (research brief) и ждать
+    подтверждения/правок. Отчёта в этом прогоне не будет."""
+
+    def __init__(self, plan, mode, budget):
+        self.plan = plan if isinstance(plan, dict) else {}
+        self.mode = mode
+        self.budget = dict(budget or {})
+
+
 class DeepResearchEngine:
     """Deep research движок v4. Экземпляр — на один прогон (state на self)."""
 
@@ -679,7 +735,7 @@ class DeepResearchEngine:
 
     async def _llm(self, request, user_dict, model_id: str, messages: list,
                    json_mode: bool = False, temperature: float = 0.2,
-                   max_tokens: int = 1600):
+                   max_tokens: int = 1600, effort: str = ""):
         """Call OWUI's own model connections. Timeout + one retry. None on failure.
         v4: накапливает usage.total_tokens в self.usage_tokens."""
         if request is None or not model_id:
@@ -731,14 +787,19 @@ class DeepResearchEngine:
 
         payload = {"model": upstream, "messages": messages, "stream": False,
                    "temperature": temperature, "max_tokens": max_tokens}
+        eff = (effort or "").strip().lower()
+        if eff and eff not in ("off", "none"):
+            payload["reasoning_effort"] = eff
         timeout = aiohttp.ClientTimeout(total=self.cfg.llm_timeout)
         last_err = None
         for attempt in range(2):
             body = dict(payload)
-            if json_mode:
+            if attempt > 0:
+                # ретрай консервативнее: без reasoning_effort и без response_format
+                body.pop("reasoning_effort", None)
+            elif json_mode:
                 # retry without response_format for backends that reject it
-                if attempt == 0:
-                    body["response_format"] = {"type": "json_object"}
+                body["response_format"] = {"type": "json_object"}
             try:
                 async with aiohttp.ClientSession(timeout=timeout) as session:
                     async with session.post(request_url, json=body, headers=headers) as resp:
@@ -760,10 +821,11 @@ class DeepResearchEngine:
         return None
 
     async def _llm_json(self, request, user_dict, model_id, messages, fallback,
-                        temperature=0.1, max_tokens=1600):
+                        temperature=0.1, max_tokens=1600, effort=""):
         """Strict-JSON LLM call. Parse failure → (fallback, True-flagged-by-caller)."""
         raw = await self._llm(request, user_dict, model_id, messages,
-                              json_mode=True, temperature=temperature, max_tokens=max_tokens)
+                              json_mode=True, temperature=temperature, max_tokens=max_tokens,
+                              effort=effort)
         if raw is None:
             return fallback, True
         parsed = self._parse_json(raw)
@@ -815,7 +877,10 @@ class DeepResearchEngine:
         "версиям и первоисточникам. Source quality: предпочитай первоисточники — "
         "github, arxiv, .gov сайты, официальную документацию, инженерные блоги "
         "компаний; избегай SEO-ферм, агрегаторов контента и форумов. "
-        "Reply ONLY JSON: "
+        "PLAN FEEDBACK (v5): if the message contains 'правки плана:' — treat everything "
+        "after it as BINDING scope instructions from the user (add/remove/narrow areas, "
+        "language, exclusions); if it contains 'план подтверждён' — the previous direction "
+        "was approved, stay faithful to it. Reply ONLY JSON: "
         '{"target":"one sentence","key_questions":["..."],'
         '"areas":[{"objective":"...","queries":[{"query":"...","purpose":"...","perspective":"..."}]}],'
         '"forbidden_assumptions":["..."]}'
@@ -843,6 +908,15 @@ class DeepResearchEngine:
         "single-source load-bearing claims, stale information, same-name entity drift. "
         "Reply ONLY JSON: "
         '{"issues":[{"row_id":0,"problem":"...","action":"keep|downgrade|drop"}],"notes":"one sentence"}'
+    )
+    P_SUPPORT = (
+        "You adjudicate evidence rows of a research pipeline. For each row decide whether the "
+        "QUOTE (verbatim fragment of the cited page) actually supports the CLAIM: "
+        "supports = quote establishes the claim; insufficient = quote is topically related but "
+        "does not establish the claim (partial, vague, different version/scope); contradicts = "
+        "quote states the opposite. Be strict: a claim more specific than the quote is "
+        "insufficient, not supports. Reply ONLY JSON: "
+        '{"verdicts":[{"row_id":0,"relation":"supports|insufficient|contradicts"}]}'
     )
     P_ADJACENT = (
         "You are the Wave-II expansion planner. From surviving gaps, propose adjacent areas the "
@@ -875,7 +949,9 @@ class DeepResearchEngine:
         "established above), 7) recommendations ONLY if the question asked for them, tagged "
         "[recommendation], 8) unresolved questions, 9) numbered source list (only URLs marked "
         "fetched, with what each was used for). Citations [n] sit next to the claims they "
-        "support. No marketing adjectives. LANGUAGE: {LANG}. "
+        "support. Rows may carry support=insufficient|contradicted — never present such "
+        "claims as established; use them only as caveats or in Contradictions. "
+        "No marketing adjectives. LANGUAGE: {LANG}. "
         "The footer (gates / critic loop / verified-through) is appended mechanically — do not "
         "write one. Return plain markdown, no JSON."
     )
@@ -1065,6 +1141,83 @@ class DeepResearchEngine:
         self._mark(ctx, "fetch")
         return added
 
+    async def _support_pass(self, request, user_dict, ctx, emit):
+        """v5: отдельный проход «claim ↔ quote»: действительно ли цитата поддерживает
+        утверждение (аналог effective-citations из DeepResearch Bench FACT).
+        insufficient -> downgrade confidence; contradicts -> low + gap-строка."""
+        self._mark(ctx, "support")
+        rows = [r for r in ctx["ledger"]
+                if r.get("tier") != "REJECTED" and str(r.get("quote") or "").strip()][:48]
+        if not rows:
+            ctx["support_line"] = "support pass: 0 rows with quotes"
+            self._mark(ctx, "support")
+            return
+        batches = [rows[i:i + 12] for i in range(0, len(rows), 12)]
+        sem = ctx["sem"]
+
+        async def adjudicate(b):
+            prompt = _json.dumps([{"row_id": r["id"], "claim": (r.get("claim") or "")[:200],
+                                   "quote": (r.get("quote") or "")[:280]} for r in b],
+                                 ensure_ascii=False)
+            return await self._llm_json(
+                request, user_dict, self._model_for("critic"),
+                [{"role": "system", "content": self.P_SUPPORT},
+                 {"role": "user", "content": prompt}],
+                fallback={"verdicts": []}, max_tokens=600)
+
+        async def guarded(b):
+            async with sem:
+                return await adjudicate(b)
+
+        outs = await asyncio.gather(*(guarded(b) for b in batches), return_exceptions=True)
+        by_id = {r["id"]: r for r in ctx["ledger"]}
+        checked = downgraded = contradicted = 0
+        json_failed = False
+        for out in outs:
+            if isinstance(out, BaseException):
+                json_failed = True
+                continue
+            parsed, failed = out
+            if failed:
+                json_failed = True
+                continue
+            for v in (parsed.get("verdicts") or []):
+                if not isinstance(v, dict):
+                    continue
+                try:
+                    rid = int(v.get("row_id", -1))
+                except Exception:
+                    continue
+                rel = str(v.get("relation", "")).lower()
+                row = by_id.get(rid)
+                if row is None or row.get("tier") == "REJECTED" or rel not in (
+                        "supports", "insufficient", "contradicts"):
+                    continue
+                checked += 1
+                row["support"] = rel
+                if rel == "insufficient":
+                    if row.get("confidence") == "high":
+                        row["confidence"] = "medium"
+                        downgraded += 1
+                    elif row.get("confidence") == "medium":
+                        row["confidence"] = "low"
+                        downgraded += 1
+                elif rel == "contradicts":
+                    row["confidence"] = "low"
+                    contradicted += 1
+                    ctx["gaps"].append(
+                        "contradicted claim: " + (row.get("claim") or "")[:100]
+                        + " (" + str(row.get("url")) + ")")
+        ctx["json_failures"] += int(json_failed)
+        line = (f"support pass: {checked} checked, {downgraded} downgraded, "
+                f"{contradicted} contradicted")
+        if json_failed:
+            line += " (JSON failed once — conservative)"
+        ctx["support_line"] = line
+        log.info("deep_research: %s", line)
+        await self._status(emit, "wave I: " + line)
+        self._mark(ctx, "support")
+
     def _apply_factcheck(self, ctx, issues: list) -> str:
         dropped = downgraded = 0
         for iss in issues or []:
@@ -1247,7 +1400,12 @@ class DeepResearchEngine:
             "gates": {k: "skipped" for k in "ABCDEFG"},
             "query_hash": _sha(query),
             "marker_present": bool(history and CLARIFY_RE.search(
-                str((history or {}).get("last_assistant") or ""))),
+                str((history or {}).get("recent_assistants")
+                    or (history or {}).get("last_assistant") or ""))),
+            "plan_marker_present": bool(history and PLAN_RE.search(
+                str((history or {}).get("recent_assistants")
+                    or (history or {}).get("last_assistant") or ""))),
+            "support_line": "support pass: not run",
         }
 
         # 1) classify mode ------------------------------------------------
@@ -1283,7 +1441,7 @@ class DeepResearchEngine:
         except Exception as e:  # never hard-fail mid-research
             log.exception("deep_research: run aborted early: %s", type(e).__name__)
             ctx["gaps"].append(f"pipeline aborted early: {type(e).__name__}")
-        if isinstance(report, ClarifyRequest):
+        if isinstance(report, (ClarifyRequest, PlanReview)):
             return report
         if err:
             return err
@@ -1330,6 +1488,13 @@ class DeepResearchEngine:
         if clar is not None:
             return clar, None
 
+        # Phase 3.6 (v5): план пользователю на утверждение (до траты бюджета, 1 раз)
+        if str(getattr(self.cfg, "plan_review", "auto")).lower() == "auto" \
+                and mode in ("standard", "deep") and not ctx.get("plan_marker_present"):
+            await self._status(emit, "wave I: plan review — waiting for user approval")
+            log.info("deep_research: plan review requested mode=%s", mode)
+            return PlanReview(plan, mode, budget), None
+
         # Phase 4-7: search rounds + fetch + extract (core areas)
         core_queries = []
         for area in (plan.get("areas") or [])[:6]:
@@ -1364,6 +1529,10 @@ class DeepResearchEngine:
                 hits2 = await self._search_round(request, user_dict, extra, ctx, emit, "wave1-gap")
                 ranked2 = self._rank(hits2, target_words, ctx)
                 await self._fetch_and_extract(request, user_dict, ranked2, ctx, emit, "wave1-gap")
+
+        # Phase 7.5 (v5): «claim ↔ quote» адjudication перед fact-check
+        if not guard("support"):
+            await self._support_pass(request, user_dict, ctx, emit)
 
         # Phase 8-9: contradiction / fact-check pass
         await self._status(emit, "wave I: fact-check")
@@ -1556,7 +1725,8 @@ class DeepResearchEngine:
         self._mark(ctx, "synth")
         ledger_json = _json.dumps([{"claim": r.get("claim", "")[:220], "quote": r.get("quote", "")[:160],
                                    "url": r.get("url"), "tier": r.get("tier"),
-                                   "confidence": r.get("confidence"), "tag": r.get("tag")}
+                                   "confidence": r.get("confidence"), "tag": r.get("tag"),
+                                   "support": r.get("support", "")}
                                   for r in ctx["ledger"] if r.get("tier") != "REJECTED"][:120], ensure_ascii=False)
         synth_prompt = (self.P_SYNTH.replace("{LANG}", "Russian" if lang == "ru" else "English") +
                         "\n\nORIGINAL QUESTION: " + query[:1200] +
@@ -1571,7 +1741,8 @@ class DeepResearchEngine:
             request, user_dict, self.cfg.main_model,
             [{"role": "system", "content": synth_prompt.split("\n\nORIGINAL QUESTION")[0]},
              {"role": "user", "content": "ORIGINAL QUESTION" + synth_prompt.split("\n\nORIGINAL QUESTION", 1)[1]}],
-            json_mode=False, temperature=0.3, max_tokens=4000)
+            json_mode=False, temperature=0.3, max_tokens=4000,
+            effort=str(getattr(self.cfg, "thinking", "") or ""))
         self._mark(ctx, "synth")
         if report is None:
             # never hard-fail: assemble a minimal honest report from the ledger
@@ -1588,7 +1759,8 @@ class DeepResearchEngine:
                 request, user_dict, self._model_for("critic"),
                 [{"role": "system", "content": self.P_CRITIC},
                  {"role": "user", "content": "DRAFT:\n" + report[:9000]}],
-                fallback={"findings": []}, max_tokens=900)
+                fallback={"findings": []}, max_tokens=900,
+                effort=str(getattr(self.cfg, "thinking", "") or ""))
             if failed:
                 ctx["json_failures"] += 1
             findings = [f for f in (parsed.get("findings") or []) if isinstance(f, dict)]
@@ -1601,7 +1773,8 @@ class DeepResearchEngine:
                 request, user_dict, self._model_for("critic"),
                 [{"role": "system", "content": self.P_CRITIC},
                  {"role": "user", "content": "DRAFT:\n" + report[:9000]}],
-                fallback={"findings": []}, max_tokens=1200)
+                fallback={"findings": []}, max_tokens=1200,
+                effort=str(getattr(self.cfg, "thinking", "") or ""))
             if failed:
                 ctx["json_failures"] += 1
                 ctx["gaps"].append("critic JSON failed — report shipped with explicit unreviewed caveat (major)")
@@ -1680,7 +1853,7 @@ class DeepResearchEngine:
         timing = ", ".join(f"{k}={v}s" for k, v in self.phases.items())
         footer = (f"\n\n---\nverified through {today} | mode={mode} | searches={ctx['search_rounds']} "
                   f"fetches={ctx['fetch_count']} ledger={len(ctx['ledger'])}\n{ctx['loop_line']}\n"
-                  f"{ctx['citation_line']}\n"
+                  f"{ctx['citation_line']}\n{ctx.get('support_line', '')}\n"
                   f"timing: {timing}\ntokens: {self.usage_tokens}\n"
                   f"sources: {len({r['url'] for r in ctx['ledger'] if r.get('tier') != 'REJECTED' and r.get('url')})} fetched\n"
                   f"{gates_block}")
@@ -1752,6 +1925,18 @@ class ManifoldPipe:
                         "off — никогда не спрашивать.",
             json_schema_extra={"input": {"type": "select",
                                          "options": ["auto", "off"]}})
+        dr_plan_review: str = Field(
+            default="auto",
+            description="v5: показать план исследования пользователю до траты бюджета "
+                        "(только standard/deep, 1 раунд): auto | off.",
+            json_schema_extra={"input": {"type": "select",
+                                         "options": ["auto", "off"]}})
+        dr_thinking: str = Field(
+            default="medium",
+            description="v5: reasoning_effort для синтеза и критика DR (аналог thinking): "
+                        "off | low | medium | high.",
+            json_schema_extra={"input": {"type": "select",
+                                         "options": ["off", "low", "medium", "high"]}})
         dr_llm_timeout: int = Field(default=90,
                                     description="Таймаут одного LLM-вызова DR, сек (с одним ретраем).")
         dr_wall_clock_seconds: int = Field(
@@ -1829,6 +2014,8 @@ class ManifoldPipe:
             cheap_model=str(getattr(v, "dr_cheap_model", "") or "nd/gpt-oss-20b"),
             concurrency=_i("dr_concurrency", 4),
             clarify=str(getattr(v, "dr_clarify", "auto") or "auto").lower(),
+            plan_review=str(getattr(v, "dr_plan_review", "auto") or "auto").lower(),
+            thinking=str(getattr(v, "dr_thinking", "medium") or "medium").lower(),
             llm_timeout=_i("dr_llm_timeout", 90),
             wall_clock_seconds=_i("dr_wall_clock_seconds", 480),
             report_language="auto",
@@ -1952,11 +2139,16 @@ class ManifoldPipe:
         result = await asyncio.wait_for(
             engine.run(query, dr_mode, emitter,
                        __user__ if isinstance(__user__, dict) else {},
-                       history={"last_assistant": last_assistant}),
+                       history={"last_assistant": last_assistant,
+                                "recent_assistants": _recent_assistant_blob(body)}),
             timeout=int(self.valves.dr_timeout or 540))
         if isinstance(result, ClarifyRequest):
             log.info("nd_router DR: clarify requested (%d questions)",
                      len(result.questions))
+            return result
+        if isinstance(result, PlanReview):
+            log.info("nd_router DR: plan review requested mode=%s areas=%d",
+                     result.mode, len(result.plan.get("areas") or []))
             return result
         report = result if isinstance(result, str) else ""
         log.info("nd_router DR: engine returned %s chars", len(report) if report else 0)
@@ -2055,7 +2247,19 @@ class ManifoldPipe:
             # v4 clarify: если ассистент заканчивался маркером уточнения —
             # склеиваем исходный запрос с ответом пользователя (1 раунд)
             dr_query = text or raw_text
-            if _has_clarify_marker(body):
+            v5q, v5hint = _extract_drq(body)
+            if v5q:
+                # v5: это подтверждение/правки ПЛАНА — восстанавливаем исходный
+                # запрос из скрытого DRQ-комментария и добавляем фидбек.
+                if PLAN_OK_RE.search((dr_query or "").strip()):
+                    dr_query = f"{v5q} | план подтверждён (без правок)"
+                else:
+                    dr_query = f"{v5q} | правки плана: {(dr_query or '')[:800]}"
+                if v5hint in MODE_BUDGETS:
+                    dr_mode = v5hint
+                log.info("nd_router DR: plan feedback merged (q_len=%d mode=%s)",
+                         len(v5q), dr_mode)
+            elif _has_clarify_marker(body):
                 prev_q = _prev_user_text(body)
                 if prev_q and prev_q != dr_query:
                     dr_query = f"{prev_q} | уточнение: {dr_query}"
@@ -2081,6 +2285,19 @@ class ManifoldPipe:
                          else f"owui-{peer}-api-{_time.strftime('%Y%m%d')}"),
                         f"owui-{peer}-meta" if peer else None,
                         text, answer, domain, depth, False, "deep-research-clarify",
+                        personal, auth_hdr))
+                return
+            if isinstance(result, PlanReview):
+                answer = self._format_plan_brief(result, dr_query, dr_mode)
+                async for chunk in self._emit_report(answer):
+                    yield chunk
+                if honcho_on and text:
+                    asyncio.create_task(asyncio.to_thread(
+                        self._post_write, ws, peer,
+                        (f"owui-{peer}-{__chat_id__}" if __chat_id__
+                         else f"owui-{peer}-api-{_time.strftime('%Y%m%d')}"),
+                        f"owui-{peer}-meta" if peer else None,
+                        text, answer, domain, depth, False, "deep-research-plan",
                         personal, auth_hdr))
                 return
             if result:
@@ -2270,6 +2487,49 @@ class ManifoldPipe:
 
         async for chunk in run():
             yield chunk
+
+    def _drq_token(self, query, mode):
+        raw = f"{(query or '')[:2000]}\x00{mode or 'auto'}"
+        return _b64.urlsafe_b64encode(raw.encode("utf-8")).decode("ascii").rstrip("=")
+
+    def _format_plan_brief(self, pr, original_query, mode_hint):
+        """v5: человекочитаемый research brief + скрытый DRQ для следующего хода."""
+        p, b = pr.plan or {}, pr.budget or {}
+        mode = pr.mode if pr.mode in MODE_BUDGETS else "standard"
+        lines = ["🗺️ **План исследования** — подтверди или поправь (бюджет ещё не потрачен):", ""]
+        target = str(p.get("target") or "").strip()
+        if target:
+            lines += [f"**Цель:** {target}", ""]
+        kqs = [str(k).strip() for k in (p.get("key_questions") or []) if str(k).strip()][:5]
+        if kqs:
+            lines.append("**Ключевые вопросы:**")
+            lines += [f"- {k}" for k in kqs]
+            lines.append("")
+        areas = [a for a in (p.get("areas") or []) if isinstance(a, dict)][:6]
+        if areas:
+            lines.append("**Области и запросы:**")
+            for i, a in enumerate(areas, 1):
+                obj = str(a.get("objective") or "").strip()[:180]
+                if obj:
+                    lines.append(f"{i}. {obj}")
+                for q in (a.get("queries") or [])[:3]:
+                    qq = (q.get("query") if isinstance(q, dict) else str(q))
+                    qq = str(qq).strip().replace("`", "'")[:120]
+                    if qq:
+                        lines.append(f"   - «{qq}»")
+            lines.append("")
+        fa = [str(x).strip() for x in (p.get("forbidden_assumptions") or []) if str(x).strip()][:4]
+        if fa:
+            lines.append("**Исключаем допущения:** " + "; ".join(fa))
+            lines.append("")
+        lines.append(
+            f"Режим: **{mode}** · поиск до {b.get('search_rounds', '?')} раундов · "
+            f"чтение до {b.get('fetches', '?')} страниц · смежные области: "
+            f"{b.get('areas', 0)} · докопка пробелов: {b.get('gapfill_queries', 0)} запросов")
+        lines += ["", "Напиши **«ок»** — запускаю, или правки: что добавить/убрать/"
+                  "сузить, язык отчёта и т.п. (правки обязательны для плана).",
+                  "", PLAN_MARKER + "<!--DRQ:" + self._drq_token(original_query, mode) + "-->"]
+        return "\n".join(lines)
 
     async def _emit_report(self, report):
         for i in range(0, len(report), 1000):

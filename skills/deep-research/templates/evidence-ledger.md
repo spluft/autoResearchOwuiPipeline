@@ -24,6 +24,10 @@ how much the claim is liked. Single-source critical claims cap at **medium**.
 - **CLAIM(source)** — asserted by a source; attribution kept visible.
 - **INTERPRETATION** — the analyst's reading of the evidence.
 - **HYPOTHESIS** — plausible, not yet supported enough.
+
+Support status (v5, set by the adjudication pass): `supports` (quote establishes the
+claim), `insufficient` (quote related but does not establish it — downgrade confidence),
+`contradicted` (quote says the opposite — low confidence + contradiction table).
 - **ASSUMPTION** — adopted provisionally; flagged as unverified.
 - **RECOMMENDATION** — advice, not a factual finding.
 
@@ -44,3 +48,5 @@ how much the claim is liked. Single-source critical claims cap at **medium**.
 - Every research area from the plan maps to ≥1 row (or a documented gap).
 - Every critical conclusion cites rows, not search snippets.
 - Every HIGH-confidence claim is primary-sourced or independently corroborated.
+- Support pass (v5) run: every cited row carries a support status, and no claim marked
+  `insufficient`/`contradicted` is presented as established.
