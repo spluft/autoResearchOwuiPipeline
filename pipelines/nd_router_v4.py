@@ -1997,7 +1997,7 @@ class ManifoldPipe:
         log.info("nd_router DR gate: domain=%s depth=%s dr_pref=%s dr_enabled=%s "
                  "deep_ok=%s want_dr=%s (allow-reason=deep_research_gate, "
                  "deny-reason=%s)", domain, depth, dr_pref, dr_enabled,
-                 deep_ok, "none" if want_dr else
+                 deep_ok, want_dr, "none" if want_dr else
                  ("user_pref_off" if dr_pref == "off" else
                   "valve_off_or_trigger_off" if not dr_enabled else
                   "not_deep_research"))
