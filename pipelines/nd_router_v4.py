@@ -855,15 +855,21 @@ class DeepResearchEngine:
         в 1600."""
         if not max_tokens or max_tokens < 2600:
             max_tokens = 2600
-        raw = await self._llm(request, user_dict, model_id, messages,
-                              json_mode=True, temperature=temperature, max_tokens=max_tokens,
-                              effort=effort)
-        if raw is None:
-            return fallback, True
-        parsed = self._parse_json(raw)
-        if parsed is None:
-            return fallback, True
-        return parsed, False
+        last_raw = None
+        for j_attempt in range(2):
+            raw = await self._llm(request, user_dict, model_id, messages,
+                                  json_mode=True, temperature=temperature,
+                                  max_tokens=max_tokens, effort=effort)
+            if raw is None:
+                continue
+            parsed = self._parse_json(raw)
+            if parsed is not None:
+                return parsed, False
+            last_raw = raw
+            # v5-rc2: невалидный JSON — тоже ретраибл; raw в лог для диагностики
+            log.warning("deep_research: JSON parse failed (attempt %d, model=%s): %r",
+                        j_attempt, model_id, raw[:200])
+        return fallback, True
 
     @staticmethod
     def _parse_json(raw: str):
