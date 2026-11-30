@@ -1690,7 +1690,7 @@ class ManifoldPipe:
             default=True,
             description="Маршрутировать тяжёлый research внутрь встроенного Deep Research.")
         dr_trigger_depth: str = Field(
-            default="heavy",
+            default="medium",
             description="Порог авто-маршрута в DR: heavy | medium | off.",
             json_schema_extra={"input": {"type": "select",
                                          "options": ["heavy", "medium", "off"]}})
@@ -1920,8 +1920,13 @@ class ManifoldPipe:
             return result
         report = result if isinstance(result, str) else ""
         log.info("nd_router DR: engine returned %s chars", len(report) if report else 0)
-        if report.strip():
-            return report.strip()
+        rep = report.strip() if report else ""
+        if rep:
+            if "ledger=0" in rep or "sources: 0 fetched" in rep:
+                log.warning("nd_router DR: report has zero usable sources — "
+                            "abandoning DR, normal route instead")
+                return None
+            return rep
         log.warning("nd_router DR: empty/non-str report: %r", str(result)[:200])
         return None
 

@@ -95,3 +95,8 @@ All notable changes to this repository. Format loosely follows Keep a Changelog.
   идеи подарков) — если опираемся на реальный ассортимент, цены и отзывы». Такие вопросы
   теперь получают domain=research и при depth>=medium сами уходят в Deep Research
   (проверено живьём: «какой ещё чай» -> research/medium/personal; чат и матмодель не изменились).
+- `dr_trigger_depth` default `heavy` -> `medium` (plan v4 п.2 — builder не донёс; теперь по спецификации).
+- Zero-source guard: если DR-отчёт собран с ledger=0 (ни одного загруженного источника),
+  роутер считает DR провалившимся и отдаёт обычный ответ вместо бесполезного
+  «невозможно определить» (проверено живьём на чайном запросе: 76.6s, чистый ответ без футера).
+- Прод: db md5 9f223b5fdd1c403155c1b94c83341bc6 == репо.
