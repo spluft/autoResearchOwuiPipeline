@@ -55,7 +55,7 @@ QUESTIONS = {
             "code": "программирование, скрипты, SQL, отладка, администрирование серверов",
             "math": "чистые вычисления, математика, физика, формальная логика — задача решается без данных из внешнего мира",
             "health": "здоровье: симптомы, лекарства, дозы, анализы, болезни",
-            "psychology": "психология, эмоции, отношения, мотивация, привычки",
+            "psychology": "психология, эмоции, отношения, мотивация, привычки (НЕ подбор товаров/напитков/хобби — это research)",
             "education": "обучение и объяснение концепций: наука, школьные темы, методики, подготовка",
             "research": "нужны внешние, проверяемые, свежие или реальные данные: новости, цены, курсы, законы, визы, льготы, версии софта, характеристики и расход/дальность/автономность техники в реальных условиях, отзывы, 'найди в интернете' — если для ответа нужно смотреть данные, а не только считать; подбор и рекомендации (какой чай/товар/книгу/хобби выбрать или попробовать, идеи подарков) — если опираемся на реальный ассортимент, цены и отзывы, а не только на общие знания",
             "analysis": "сложный анализ по своему знанию: сравнение концепций, стратегия, планирование, архитектура"}},
@@ -214,7 +214,7 @@ def _peer_of(user):
     return "owui-guest"
 
 
-def _classify(text):
+def _classify_once(text):
     try:
         r = requests.post(f"{ADAPTER}/decisions",
                           json={"state": text, "questions": QUESTIONS},
@@ -235,6 +235,44 @@ def _classify(text):
     except Exception:
         log.exception("nd_router: classify call failed")
         return None
+
+
+def _classify(text):
+    """Самосогласование: 3 параллельных вызова адаптера, мажоритарный домен.
+    Линейный классификатор нестабилен на boundary-запросах (вкусы/предпочтения
+    гуляют между chat/psychology/research) — голосование это гасит."""
+    from concurrent.futures import ThreadPoolExecutor
+    from collections import Counter
+    votes = []
+    try:
+        with ThreadPoolExecutor(max_workers=3) as ex:
+            futs = [ex.submit(_classify_once, text) for _ in range(3)]
+            for f in futs:
+                try:
+                    v = f.result()
+                except Exception:
+                    v = None
+                if v:
+                    votes.append(v)
+    except Exception:
+        log.exception("nd_router: classify voting failed")
+    if not votes:
+        return None
+    cnt = Counter(v["domain"] for v in votes)
+    top = cnt.most_common()
+    best = top[0][1]
+    tied = [d for d, n in top if n == best]
+    if len(tied) > 1:
+        prio = ["research", "health", "code", "math", "analysis",
+                "work", "education", "psychology", "chat"]
+        tied.sort(key=lambda d: prio.index(d) if d in prio else 99)
+    dom = tied[0]
+    match = [v for v in votes if v["domain"] == dom]
+    dc = Counter(v["depth"] for v in match)
+    base = dict(match[0], depth=dc.most_common(1)[0][0])
+    log.info("nd_router: classify votes=%s -> %s/%s",
+             [v["domain"] for v in votes], dom, base["depth"])
+    return base
 
 
 def _mem_sync(ws, peer, query):
