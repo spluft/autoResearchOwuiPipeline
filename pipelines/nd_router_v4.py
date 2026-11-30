@@ -807,14 +807,16 @@ class DeepResearchEngine:
             payload["reasoning_effort"] = eff
         timeout = aiohttp.ClientTimeout(total=self.cfg.llm_timeout)
         last_err = None
-        for attempt in range(2):
+        for attempt in range(3):
             body = dict(payload)
-            if attempt > 0:
-                # ретрай консервативнее: без reasoning_effort и без response_format
-                body.pop("reasoning_effort", None)
-            elif json_mode:
-                # retry without response_format for backends that reject it
+            if attempt == 0 and json_mode:
                 body["response_format"] = {"type": "json_object"}
+            elif attempt >= 1:
+                # консервативнее: без reasoning_effort (на attempt1 response_format
+                # остаётся — он основной лекарь; на attempt2 голый запрос)
+                body.pop("reasoning_effort", None)
+                if attempt == 2:
+                    body.pop("response_format", None)
             try:
                 async with aiohttp.ClientSession(timeout=timeout) as session:
                     async with session.post(request_url, json=body, headers=headers) as resp:
@@ -829,7 +831,13 @@ class DeepResearchEngine:
                                 self.usage_tokens += int(tok)
                         except Exception:
                             log.exception("deep_research: usage accounting failed")
-                        return data["choices"][0]["message"]["content"]
+                        content = (data["choices"][0]["message"].get("content") or "")
+                        # v5-rc2: пустой content при finish_reason=length — gpt-oss
+                        # сливает бюджет на анализ; это ретраибл, а не результат.
+                        if not content.strip():
+                            last_err = "empty_content"
+                            continue
+                        return content
             except Exception as e:
                 last_err = type(e).__name__
         log.warning("deep_research: LLM call failed after retry (%s), model=%s", last_err, model_id)
@@ -838,11 +846,15 @@ class DeepResearchEngine:
     async def _llm_json(self, request, user_dict, model_id, messages, fallback,
                         temperature=0.1, max_tokens=1600, effort=""):
         """Strict-JSON LLM call. Parse failure → (fallback, True-flagged-by-caller).
-        v5-rc2: для дешёвой модели включаем reasoning_effort=low — gpt-oss-20b на
-        больших контекстах сжигает бюджет размышлением и обрезает JSON на середине
-        (источник систематических json_failed в проде). _llm умеет ретрай без effort."""
-        if not effort and model_id and model_id == getattr(self.cfg, "cheap_model", ""):
-            effort = "low"
+        v5-rc2 (эмпирика 12 прогонов на живом P_PLANNER): gpt-oss-20b без
+        response_format в ~60% случаев сливает ВЕСЬ бюджет max_tokens на анализ
+        (finish_reason=length, content пуст) — json_mode=True уже шлёт
+        response_format=json_object и это основной лекарь. reasoning_effort=low НЕ
+        лечит (тоже жрёт бюджет), поэтому effort пропускаем только когда задан
+        явно (valve). Бюджет JSON-вызовов поднят: анализ+JSON не должны влезать
+        в 1600."""
+        if not max_tokens or max_tokens < 2600:
+            max_tokens = 2600
         raw = await self._llm(request, user_dict, model_id, messages,
                               json_mode=True, temperature=temperature, max_tokens=max_tokens,
                               effort=effort)
