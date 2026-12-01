@@ -1,5 +1,5 @@
 """
-title: Авто Режим v5.1.0 rc6
+title: Авто Режим v5.1.0 rc6b
 author: spluft
 version: 5.1.0
 license: MIT
@@ -242,7 +242,19 @@ def _last_assistant_has_plan(body):
         if isinstance(c, list):
             c = " ".join(p.get("text", "") for p in c
                          if isinstance(p, dict) and p.get("type") == "text")
-        return bool(isinstance(c, str) and PLAN_RE.search(c))
+        # rc6: в карточном flow видимый [[DR-PLAN]] отсутствует — план-бриф
+        # опознаётся и по скрытому DRQ-комментарию. Но в карточном flow отчёт
+        # дописывается в ТО ЖЕ сообщение (бриф+отчёт склеены), поэтому коммент
+        # в сообщении, содержащем готовый отчёт, — не «ждущий план» признак.
+        if not isinstance(c, str):
+            return False
+        if PLAN_RE.search(c):
+            return True
+        if (DRQ_RE.search(c) and len(c) < 1500 and not any(
+                mk in c for mk in ("## Источники", "[источник](",
+                                   "сборка без LLM-синтеза"))):
+            return True
+        return False
     return False
 
 
@@ -2016,7 +2028,7 @@ class ManifoldPipe:
     поиска пайпа-соседа в реестре функций OWUI."""
 
     id = "nd_router_pipe"
-    name = "Авто Режим v5.1.0 rc6"
+    name = "Авто Режим v5.1.0 rc6b"
 
     class Valves(BaseModel):
         enable_decisions: bool = True
@@ -2534,8 +2546,17 @@ class ManifoldPipe:
                             return
                         log.info("nd_router DR: plan-card continue empty — "
                                  "brief stays final")
-                    async for chunk in self._emit_report("", done=True):
-                        yield chunk
+                    if card_ans is None:
+                        # rc6: карточка недоступна (нет живой WS-сессии или
+                        # отвал) — дописываем видимый маркер текстового flow:
+                        # по нему следующий ход распознаётся как ответ на план
+                        # (_has_plan_marker) и eval-assert'ы его ждут.
+                        async for chunk in self._emit_report(
+                                "\n\n" + PLAN_MARKER, done=True):
+                            yield chunk
+                    else:
+                        async for chunk in self._emit_report("", done=True):
+                            yield chunk
                 return
             if result:
                 async for chunk in self._emit_report(result):

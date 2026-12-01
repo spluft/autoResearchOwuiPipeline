@@ -2,6 +2,50 @@
 
 All notable changes to this repository. Format loosely follows Keep a Changelog.
 
+## [5.1.0-rc6b] — 2026-12-01 — canary (card-flow plan detection)
+
+- Plan-brief detection (`_last_assistant_has_plan`) now recognizes the card-flow brief
+  by its hidden DRQ comment (visible `[[DR-PLAN]]` is hidden in card mode since rc5) —
+  restores the «Хочу поправить» text-edit continuation.
+- Guard: a merged brief+report message (card flow appends the report into the same
+  message) is NOT a pending plan — requires absence of report markers and len < 1500,
+  otherwise every next user message after a report would re-trigger DR.
+- Text fallback when the native card is unavailable now appends the visible marker
+  (measured: `__event_call__` exists on API turns but the card dies with
+  "Client session disconnected" → brief ended without marker → eval + next-turn
+  detection both broke).
+- evals: REPORT_MARKERS tightened to DR-report-only signals (## Источники,
+  [источник](, сборка без LLM-синтеза, legacy footer strings) — generic
+  «источник» false-fired expect_dr_evidence=False on honest chat answers.
+
+## [5.1.0-rc5/rc5b/rc6] — 2026-12-01 — canary `ndrouter_v51` (DEPLOYED to canary; prod gate: evals)
+
+Output-quality release for user complaint «мусора куча» + synthesis reliability.
+
+### Changed — `pipelines/nd_router_v4.py`
+- **rc5**: debug footer (Gates A–G, timing, tokens, support/citation lines) hidden behind
+  new valve `dr_debug_footer` (default **off**) — users get the clean report only.
+- **rc5**: synthesis no longer dies on the generic 90s timeout: one 300s attempt on the
+  main model, then one 180s retry on M_MID (observed before fix: synth=272s → 3 retries →
+  mechanical «сборка без LLM-синтеза» fallback every time). `_llm` gained `timeout_s`/`attempts`.
+- **rc5/rc5b**: user-visible strings localized — gap lines («достигнут лимит раундов
+  поиска», «бюджет исчерпан, смежная область пропущена…»), fact-check gap, fallback report
+  tiers («утверждение (уверенность: низкая) — …» instead of raw `[CLAIM/low]`).
+- **rc5**: card flow embeds DRQ as invisible HTML comment only; visible `[[DR-PLAN]]`
+  marker remains in text-fallback mode (`_format_plan_brief(visible_marker=not use_card)`).
+- **rc6**: classifier example added — «подбери подарок ребёнку 8 лет на 3000 рублей» ->
+  research (measured flake: 3×chat votes on a product-selection query that passed baseline).
+
+### Fixed — `evals/run_evals.py`
+- DR-evidence markers (`support pass`, `ledger=`) lived in the now-hidden debug footer →
+  expect_dr_evidence false-fails. Markers extended: + «источник»/sources/«verified through».
+- `--compare` crashed on invalid `%+,d` format spec (never exercised before).
+
+### Verified
+- Live DR (coffee/espresso, standard, `ndrouter_v51.auto`): 6/6 hygiene checks PASS —
+  LLM synthesis present, no debug footer, no `[[DR-PLAN]]`, no English gaps, no tier tokens.
+- Canary DB md5 == git HEAD at each push (rc5 `9be98b6a`, rc5b `2b8c3df9`, rc6 `7e24df93`).
+
 ## [1.1.0-rc1] — 2026-11-30 — v5 Auto-Mode branch (feat/dr-v5-plan-review-support, NOT deployed)
 
 Deep-research parity with ChatGPT Deep Research + thinking, per the three agreed criteria:

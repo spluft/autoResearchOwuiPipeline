@@ -31,8 +31,8 @@ DEFAULT_MODEL = "nd-router.auto"
 REQUEST_TIMEOUT = 1200  # seconds, per request (same as probe6)
 
 DR_PLAN_MARKER = "[[DR-PLAN]]"
-REPORT_MARKERS = ("support pass", "ledger=", "источник", "sources",
-                "verified through")
+REPORT_MARKERS = ("support pass", "ledger=", "## источники",
+                "[источник](", "сборка без llm-синтеза", "verified through")
 
 
 def load_key(path):
