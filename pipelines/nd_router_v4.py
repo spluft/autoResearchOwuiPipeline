@@ -1514,8 +1514,33 @@ class DeepResearchEngine:
         if failed:
             ctx["json_failures"] += 1
             ctx["gaps"].append("planner JSON failed — conservative fallback plan used (major)")
-        plan = parsed
+        plan = parsed if isinstance(parsed, dict) else {}
+        # robustness: planner may emit areas/key_questions as plain strings
+        _norm_areas = []
+        for a in (plan.get("areas") or []):
+            if isinstance(a, str) and a.strip():
+                _norm_areas.append({"objective": a.strip(), "queries": [
+                    {"query": a.strip()[:150], "purpose": "fallback",
+                     "perspective": "concept"}]})
+            elif isinstance(a, dict):
+                _qs = []
+                for q in (a.get("queries") or []):
+                    if isinstance(q, str) and q.strip():
+                        _qs.append({"query": q.strip()[:150],
+                                    "purpose": "core", "perspective": "concept"})
+                    elif isinstance(q, dict) and q.get("query"):
+                        _qs.append(q)
+                a = dict(a); a["queries"] = _qs
+                _norm_areas.append(a)
+        plan["areas"] = _norm_areas or [{"objective": query, "queries": [
+            {"query": query[:150], "purpose": "fallback", "perspective": "concept"}]}]
+        if isinstance(plan.get("key_questions"), str):
+            plan["key_questions"] = [plan["key_questions"]]
+        if not isinstance(plan.get("key_questions"), list):
+            plan["key_questions"] = [query]
         target = plan.get("target", query)
+        if not isinstance(target, str):
+            target = query
         key_questions = plan.get("key_questions") or [query]
         ctx["plan_context"] = ("RESEARCH TARGET: " + target +
                                "\nKEY QUESTIONS: " + _json.dumps(key_questions[:6], ensure_ascii=False))
