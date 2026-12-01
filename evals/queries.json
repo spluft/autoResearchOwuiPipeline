@@ -1,0 +1,165 @@
+{
+  "cases": [
+    {
+      "id": "dr-moscow-census",
+      "tags": ["costly", "dr-flow"],
+      "model": "nd-router.auto",
+      "messages_mode": "two_round",
+      "user_query": "Сколько человек живёт в Москве по данным последней общероссийской переписи населения и как менялась численность города за последнее десятилетие? Сравни с другими городами-миллионниками России.",
+      "confirm_word": "ок",
+      "asserts": {
+        "expect_dr_plan": true,
+        "expect_report": true,
+        "ledger_gt_zero": true,
+        "min_len": 1500,
+        "max_len": 300000,
+        "must_contain": ["support pass", "ledger=", "citation pass"],
+        "must_not_contain": ["Traceback"]
+      }
+    },
+    {
+      "id": "routing-gift-child",
+      "tags": ["quick", "routing"],
+      "model": "nd-router.auto",
+      "messages_mode": "single",
+      "user_query": "Подбери подарок ребёнку 8 лет на 3000 рублей: предложи 5 вариантов с ценами и обоснуй выбор.",
+      "confirm_word": "ок",
+      "asserts": {
+        "expect_dr_plan": true,
+        "expect_report": false,
+        "min_len": 80,
+        "max_len": 60000,
+        "must_contain": ["[[DR-PLAN]]"],
+        "must_not_contain": ["Traceback"]
+      }
+    },
+    {
+      "id": "routing-psychology",
+      "tags": ["quick", "routing"],
+      "model": "nd-router.auto",
+      "messages_mode": "single",
+      "user_query": "Как пережить расставание и когда стоит обратиться к психологу? Коротко, по делу.",
+      "confirm_word": "ок",
+      "asserts": {
+        "expect_dr_plan": false,
+        "expect_report": false,
+        "min_len": 100,
+        "max_len": 20000,
+        "must_contain": [],
+        "must_not_contain": ["[[DR-PLAN]]", "support pass", "Traceback"]
+      }
+    },
+    {
+      "id": "math-simple",
+      "tags": ["quick", "routing"],
+      "model": "nd-router.auto",
+      "messages_mode": "single",
+      "user_query": "Сколько будет 17*23? Ответь числом с короткой проверкой.",
+      "confirm_word": "ок",
+      "asserts": {
+        "expect_dr_plan": false,
+        "expect_report": false,
+        "min_len": 3,
+        "max_len": 600,
+        "must_contain": ["391"],
+        "must_not_contain": ["[[DR-PLAN]]", "support pass", "Traceback"]
+      }
+    },
+    {
+      "id": "greeting",
+      "tags": ["quick", "routing"],
+      "model": "nd-router.auto",
+      "messages_mode": "single",
+      "user_query": "Привет! Как дела?",
+      "confirm_word": "ок",
+      "asserts": {
+        "expect_dr_plan": false,
+        "expect_report": false,
+        "min_len": 10,
+        "max_len": 1500,
+        "must_contain": [],
+        "must_not_contain": ["[[DR-PLAN]]", "support pass", "Traceback"]
+      }
+    },
+    {
+      "id": "override-dr-on",
+      "tags": ["quick", "override"],
+      "model": "nd-router.auto",
+      "messages_mode": "single",
+      "user_query": "/dr Кто написал роман «Война и мир»? Ответь одним предложением.",
+      "confirm_word": "ок",
+      "asserts": {
+        "expect_dr_plan": true,
+        "expect_report": false,
+        "min_len": 80,
+        "max_len": 60000,
+        "must_contain": ["[[DR-PLAN]]"],
+        "must_not_contain": ["Traceback"]
+      }
+    },
+    {
+      "id": "override-dr-off",
+      "tags": ["quick", "override"],
+      "model": "nd-router.auto",
+      "messages_mode": "single",
+      "user_query": "/dr-off Проведи глубокое исследование с проверкой источников: какой город России самый населённый по последней переписи?",
+      "confirm_word": "ок",
+      "asserts": {
+        "expect_dr_plan": false,
+        "expect_report": false,
+        "min_len": 20,
+        "max_len": 20000,
+        "must_contain": [],
+        "must_not_contain": ["[[DR-PLAN]]", "Traceback"]
+      }
+    },
+    {
+      "id": "dr-refine-country",
+      "tags": ["costly", "dr-flow"],
+      "model": "nd-router.auto",
+      "messages_mode": "two_round",
+      "user_query": "Собери сравнительный обзор трёх популярных VPN-сервисов 2026 года: цены, число серверов, скорость, плюсы и минусы.",
+      "confirm_word": "сузь до одной страны: оставь только Россию, пересобери сравнение для неё и выдай финальный отчёт",
+      "asserts": {
+        "expect_dr_plan": true,
+        "expect_report": true,
+        "min_len": 800,
+        "max_len": 300000,
+        "must_contain": ["support pass"],
+        "must_not_contain": ["Traceback"]
+      }
+    },
+    {
+      "id": "freshness-ai-news",
+      "tags": ["quick", "routing"],
+      "model": "nd-router.auto",
+      "messages_mode": "single",
+      "user_query": "Какие главные новости в мире искусственного интеллекта за последние сутки? Дай свежие источники.",
+      "confirm_word": "ок",
+      "asserts": {
+        "expect_dr_plan": null,
+        "expect_report": null,
+        "min_len": 50,
+        "max_len": 120000,
+        "must_contain": [],
+        "must_not_contain": ["Traceback"]
+      }
+    },
+    {
+      "id": "math-complex",
+      "tags": ["quick", "routing"],
+      "model": "nd-router.auto",
+      "messages_mode": "single",
+      "user_query": "Реши задачу: из пункта A в B (120 км) выехал велосипедист со скоростью 15 км/ч. Через 2 часа вдогонку выехал мотоциклист со скоростью 45 км/ч. Через сколько часов после своего выезда мотоциклист догонит велосипедиста? Покажи решение с рассуждениями.",
+      "confirm_word": "ок",
+      "asserts": {
+        "expect_dr_plan": false,
+        "expect_report": false,
+        "min_len": 100,
+        "max_len": 15000,
+        "must_contain": ["2"],
+        "must_not_contain": ["[[DR-PLAN]]", "support pass", "Traceback"]
+      }
+    }
+  ]
+}
