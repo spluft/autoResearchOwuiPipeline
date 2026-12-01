@@ -1,5 +1,5 @@
 """
-title: Авто Режим v5.1.0 rc6e
+title: Авто Режим v5.1.0 rc7
 author: spluft
 version: 5.1.0
 license: MIT
@@ -1034,7 +1034,10 @@ class DeepResearchEngine:
         "claims as established; use them only as caveats or in Contradictions. "
         "No marketing adjectives. LANGUAGE: {LANG}. "
         "The footer (gates / critic loop / verified-through) is appended mechanically — do not "
-        "write one. Return plain markdown, no JSON."
+        "write one. Reply ONLY JSON: {\"report\": \"<the finished markdown report>\"} — "
+        "no analysis notes, no planning, no drafts, no self-checks anywhere in the output; "
+        "the report itself must start with the direct answer in {LANG}. JSON mode is the "
+        "only reliable guard against the model narrating its reasoning instead of writing."
     )
     P_GAPFIX = (
         "Targeted gap-fill search: the critic flagged a blocker/major finding needing new "
@@ -1325,6 +1328,68 @@ class DeepResearchEngine:
                     row["confidence"] = "low"
                     downgraded += 1
         return f"{dropped} dropped, {downgraded} downgraded"
+
+    _CYR = re.compile("[\u0400-\u042f\u0430-\u044f]")
+    _MONO_TAIL_RE = re.compile(
+        r"(?mi)^[^\n]*(Draft structure|Fill content carefully|Self-Correction[^\n]*|"
+        r"\(Structure check\)|\(Content mapping\)|Section \d+[^\n]*|Let'?s [^\n]*|"
+        r"Check constraint[^\n]*|I (?:must|will|should|need to)[^\n]*)\n")
+    _DA_HEAD_RE = re.compile(
+        r"(?im)^[ \t]{0,3}[\"'`#*\-–—0-9.s)\s]{0,12}"
+        r"(?:\*\*)?(?:Прямой ответ|Direct answer|Ответ(?:[:*]|\s))")
+
+    @classmethod
+    def _cyr_ratio(cls, s: str) -> float:
+        s = s[:500]
+        return (len(cls._CYR.findall(s)) / max(1, len(s))) if s else 0.0
+
+    def _strip_synth_monologue(self, report):
+        """rc7: gpt-oss через 9router льёт reasoning-канал в content — до
+        отчёта моделируется англоязычный план («Map to Structure / Draft
+        Generation»). Режем всё до последнего заголовка прямого ответа, если
+        начало отчёта откровенно латинское (чистые отчёты не трогаем)."""
+        if not report or self._cyr_ratio(report[:300]) >= 0.2:
+            return report
+        heads = list(self._DA_HEAD_RE.finditer(report))
+        cand = report[heads[-1].start():] if heads else None
+        if cand is None:
+            tails = list(self._MONO_TAIL_RE.finditer(report))
+            cand = report[tails[-1].end():] if tails else None
+        if cand and self._cyr_ratio(cand) >= 0.2:
+            log.info("deep_research: stripped %d chars of synth monologue",
+                     len(report) - len(cand))
+            return cand.lstrip()
+        return report
+
+    def _parse_synth(self, raw):
+        """rc7: разбор JSON-синтеза {"report": "..."}. Негодный/обрывок (<300
+        символов после чистки) → None → ретрай на быстрой модели / механик."""
+        if not raw:
+            return None
+        rep = None
+        try:
+            obj = _json.loads(raw)
+            if isinstance(obj, dict):
+                rep = obj.get("report") or obj.get("text") or obj.get("markdown")
+            if rep is not None and not isinstance(rep, str):
+                rep = None
+        except Exception:
+            rep = self._strip_synth_monologue(raw)
+            if rep is not None and self._cyr_ratio(rep[:300]) < 0.2:
+                rep = None  # монолог не отрезался — это не отчёт
+        if rep and rep.strip().startswith("{"):
+            # модель вернула JSON-в-JSON или обрывок JSON — последний шанс
+            try:
+                obj = _json.loads(rep)
+                if isinstance(obj, dict) and isinstance(obj.get("report"), str):
+                    rep = obj["report"]
+            except Exception:
+                pass
+        if not rep or len(rep.strip()) < 300:
+            log.warning("deep_research: synth output unusable (len=%s) — "
+                        "treat as failure", len((rep or "").strip()))
+            return None
+        return rep.strip()
 
     def _report_sources(self, ctx) -> tuple:
         """Numbered source list from fetched URLs actually used by rows."""
@@ -1857,18 +1922,21 @@ class DeepResearchEngine:
         # v5.1 rc5: gpt-oss-120b на больших промптах стабильно не успевает в
         # 90-секундный общий таймаут (наблюдение: 3x90с ретраев и fallback-отчёт).
         # Синтез получает длинный один шанс, затем быстрый ретрай на M_MID.
-        report = await self._llm(
+        # rc7: json_mode — единственный надёжный «лекарь» от monologue-dump у
+        # gpt-oss (наблюдение 01.12: 120b слил весь бюджет 4000 в англ. план и
+        # выдал только заголовок отчёта). Разбор — _parse_synth.
+        report = self._parse_synth(await self._llm(
             request, user_dict, self.cfg.main_model, synth_msgs,
-            json_mode=False, temperature=0.3, max_tokens=4000,
+            json_mode=True, temperature=0.3, max_tokens=6000,
             effort=str(getattr(self.cfg, "thinking", "") or ""),
-            timeout_s=300, attempts=1)
+            timeout_s=300, attempts=1))
         if report is None:
             log.warning("deep_research: synth slow/failed on %s — retry on %s",
                         self.cfg.main_model, M_MID)
-            report = await self._llm(
+            report = self._parse_synth(await self._llm(
                 request, user_dict, M_MID, synth_msgs,
-                json_mode=False, temperature=0.3, max_tokens=4000,
-                effort="", timeout_s=180, attempts=1)
+                json_mode=True, temperature=0.3, max_tokens=6000,
+                effort="", timeout_s=180, attempts=1))
         self._mark(ctx, "synth")
         if report and re.search(
                 r"memory[-_]context|System note|User Representation|"
@@ -2051,7 +2119,7 @@ class ManifoldPipe:
     поиска пайпа-соседа в реестре функций OWUI."""
 
     id = "nd_router_pipe"
-    name = "Авто Режим v5.1.0 rc6e"
+    name = "Авто Режим v5.1.0 rc7"
 
     class Valves(BaseModel):
         enable_decisions: bool = True
@@ -2523,9 +2591,16 @@ class ManifoldPipe:
                     getattr(self.valves, "dr_native_cards",
                             "auto")).lower() == "auto"
                 answer = self._format_plan_brief(result, dr_query, dr_mode,
-                                                 visible_marker=not use_card)
-                async for chunk in self._emit_report(answer, done=not use_card):
-                    yield chunk
+                                                 visible_marker=True)
+                # rc7: в карточном режиме план НЕ идёт в контент — сообщение
+                # резервируем за отчётом (иначе план+отчёт склеиваются в одно
+                # сообщение). Краткий дайджест плана — в вопрос карточки.
+                if use_card:
+                    await self._status(__event_emitter__,
+                                       "\U0001f5fa план готов — подтверди карточкой")
+                else:
+                    async for chunk in self._emit_report(answer, done=True):
+                        yield chunk
                 if honcho_on and text:
                     asyncio.create_task(asyncio.to_thread(
                         self._post_write, ws, peer,
@@ -2535,9 +2610,18 @@ class ManifoldPipe:
                         text, answer, domain, depth, False, "deep-research-plan",
                         personal, auth_hdr))
                 if use_card:
+                    _pl = result.plan or {}
+                    _areas = "; ".join(
+                        str(a.get("name") or a.get("objective") or "")
+                        for a in (_pl.get("areas") or [])[:4]
+                        if isinstance(a, dict)) or ""
+                    _digest = "🗺 План: %s" % str(_pl.get("target") or "")[:120]
+                    if _areas:
+                        _digest += " · области: %s" % _areas[:180]
+                    _digest += " · режим %s. Запускаем?" % (result.mode or "standard")
                     card_ans = await self._ask_card(__event_call__, [{
                         "id": "plan_run",
-                        "question": "Запускаем исследование по плану?",
+                        "question": _digest[:400],
                         "options": [
                             {"label": "\u2705 Запускать",
                              "description": "волны поиска и полный отчёт"},
@@ -2568,17 +2652,22 @@ class ManifoldPipe:
                                     "deep-research", personal, auth_hdr))
                             return
                         log.info("nd_router DR: plan-card continue empty — "
-                                 "brief stays final")
+                                 "brief becomes final")
                     if card_ans is None:
-                        # rc6: карточка недоступна (нет живой WS-сессии или
-                        # отвал) — дописываем видимый маркер текстового flow:
-                        # по нему следующий ход распознаётся как ответ на план
-                        # (_has_plan_marker) и eval-assert'ы его ждут.
+                        # rc6/rc7: карточка недоступна (нет живой WS-сессии
+                        # или отвал) — полный текстовый flow v5: план +
+                        # видимый маркер, по которому следующий ход
+                        # распознаётся как ответ на план.
                         async for chunk in self._emit_report(
-                                "\n\n" + PLAN_MARKER, done=True):
+                                answer.rstrip() + "\n\n" + PLAN_MARKER,
+                                done=True):
                             yield chunk
                     else:
-                        async for chunk in self._emit_report("", done=True):
+                        # пользователь хочет править — показываем план целиком
+                        # (он больше не в контенте) с видимым маркером
+                        async for chunk in self._emit_report(
+                                answer.rstrip() + "\n\n" + PLAN_MARKER,
+                                done=True):
                             yield chunk
                 return
             if result:
