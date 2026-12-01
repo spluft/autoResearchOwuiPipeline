@@ -1,5 +1,5 @@
 """
-title: Авто Режим v5.1.0
+title: Авто Режим v5.1.0 rc3
 author: spluft
 version: 5.1.0
 license: MIT
@@ -1955,7 +1955,7 @@ class ManifoldPipe:
     поиска пайпа-соседа в реестре функций OWUI."""
 
     id = "nd_router_pipe"
-    name = "Авто Режим v5.1.0 rc2"
+    name = "Авто Режим v5.1.0 rc3"
 
     class Valves(BaseModel):
         enable_decisions: bool = True
@@ -2783,6 +2783,20 @@ class ManifoldPipe:
             log.info("nd_router: ask_user card unavailable: %r", str(resp)[:160])
             return None
         ans = resp.get("answers")
+        if isinstance(ans, dict):
+            # OWUI ask_user modal replies {status:"answered"|"cancelled",
+            #   answers: {qid: {type:"option",label,..}|{type:"other",text,..}}}
+            if resp.get("status") == "cancelled":
+                log.info("nd_router: ask_user card cancelled by user")
+                return []
+            out = []
+            for q in qs:
+                a = ans.get(q["id"])
+                if isinstance(a, dict):
+                    out.append(str(a.get("text") or a.get("label") or ""))
+                elif a is not None:
+                    out.append(str(a))
+            ans = [x for x in out if x]
         if not isinstance(ans, list):
             r = resp.get("response")
             if isinstance(r, dict):
