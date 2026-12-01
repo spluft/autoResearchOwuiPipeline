@@ -1,5 +1,5 @@
 """
-title: Авто Режим v5.1.0 rc6c
+title: Авто Режим v5.1.0 rc6d
 author: spluft
 version: 5.1.0
 license: MIT
@@ -1996,6 +1996,19 @@ class DeepResearchEngine:
                  "citation_stripped=%r", mode, total, len(ctx["ledger"]),
                  self.usage_tokens, ctx["citation_line"])
         await self._status(emit, f"done: {total}s | ledger={len(ctx['ledger'])} | tokens={self.usage_tokens}")
+        # v5.1 rc6c: компактный блок источников — часть отчёта (не отладочный
+        # футер): LLM-синтез не обязан сам перечислять URL, а без них отчёт
+        # непроверяем. Формат [n] url совпадает с host_line-форматом
+        # _citation_pass (его собственные проходы такие строки не трогают).
+        _seen, _urls = set(), []
+        for u in sources_list:
+            if u and u not in _seen:
+                _seen.add(u)
+                _urls.append(u)
+        if _urls:
+            _h = "Источники" if lang == "ru" else "Sources"
+            report += ("\n\n## " + _h + "\n"
+                       + "\n".join(f"[{i}] {u}" for i, u in enumerate(_urls[:20], 1)))
         # v5.1 rc5: служебный футер (gates/timing/tokens) — только по valve
         # dr_debug_footer; пользователю отдаём чистый отчёт.
         if getattr(self.cfg, "debug_footer", False):
@@ -2038,7 +2051,7 @@ class ManifoldPipe:
     поиска пайпа-соседа в реестре функций OWUI."""
 
     id = "nd_router_pipe"
-    name = "Авто Режим v5.1.0 rc6c"
+    name = "Авто Режим v5.1.0 rc6d"
 
     class Valves(BaseModel):
         enable_decisions: bool = True
