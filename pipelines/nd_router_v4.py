@@ -1476,7 +1476,8 @@ class DeepResearchEngine:
 
         report, err = None, None
         try:
-            report, err = await self._run(user_dict, query, mode, budget, ctx, emit, lang)
+            report, err = await self._run(user_dict, query, mode, budget, ctx, emit, lang,
+                                          skip_gates=skip_gates)
         except Exception as e:  # never hard-fail mid-research
             log.exception("deep_research: run aborted early: %s", type(e).__name__)
             ctx["gaps"].append(f"pipeline aborted early: {type(e).__name__}")
@@ -1489,7 +1490,8 @@ class DeepResearchEngine:
             report = self._fallback_report(query[:160], ctx, sources, lang)
         return report
 
-    async def _run(self, user_dict, query, mode, budget, ctx, emit, lang):
+    async def _run(self, user_dict, query, mode, budget, ctx, emit, lang,
+                 skip_gates=False):
         request = self.request
 
         def guard(name):
