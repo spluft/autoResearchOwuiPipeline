@@ -1,0 +1,54 @@
+{
+  "generated_at": 1796114263,
+  "model": "nd-router.auto",
+  "cases": {
+    "routing-gift-child": {
+      "passed": true,
+      "latency_s": 6.2,
+      "resp_len": 562,
+      "reasons": []
+    },
+    "routing-psychology": {
+      "passed": true,
+      "latency_s": 7.5,
+      "resp_len": 1179,
+      "reasons": []
+    },
+    "math-simple": {
+      "passed": true,
+      "latency_s": 3.9,
+      "resp_len": 66,
+      "reasons": []
+    },
+    "greeting": {
+      "passed": true,
+      "latency_s": 2.6,
+      "resp_len": 84,
+      "reasons": []
+    },
+    "override-dr-on": {
+      "passed": true,
+      "latency_s": 132.0,
+      "resp_len": 1560,
+      "reasons": []
+    },
+    "override-dr-off": {
+      "passed": true,
+      "latency_s": 15.7,
+      "resp_len": 913,
+      "reasons": []
+    },
+    "freshness-ai-news": {
+      "passed": true,
+      "latency_s": 21.1,
+      "resp_len": 542,
+      "reasons": []
+    },
+    "math-complex": {
+      "passed": true,
+      "latency_s": 9.3,
+      "resp_len": 781,
+      "reasons": []
+    }
+  }
+}
