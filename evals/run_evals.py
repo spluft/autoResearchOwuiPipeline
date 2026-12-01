@@ -31,7 +31,8 @@ DEFAULT_MODEL = "nd-router.auto"
 REQUEST_TIMEOUT = 1200  # seconds, per request (same as probe6)
 
 DR_PLAN_MARKER = "[[DR-PLAN]]"
-REPORT_MARKERS = ("support pass", "ledger=")
+REPORT_MARKERS = ("support pass", "ledger=", "источник", "sources",
+                "verified through")
 
 
 def load_key(path):
@@ -219,7 +220,7 @@ def main():
                 continue
             dlat = r["latency_s"] - b["latency_s"]
             dlen = r["resp_len"] - b["resp_len"]
-            print("  %s: latency %+.1fs (base %.1fs), len %+,d, pass %s->%s" % (
+            print("  %s: latency %+.1fs (base %.1fs), len %+d, pass %s->%s" % (
                 cid, dlat, b["latency_s"], dlen,
                 "P" if b["passed"] else "F", "P" if r["passed"] else "F"))
             if b["passed"] and not r["passed"]:
