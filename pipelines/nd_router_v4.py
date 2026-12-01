@@ -1964,6 +1964,18 @@ class DeepResearchEngine:
                 request, user_dict, M_MID, synth_msgs,
                 json_mode=True, temperature=0.3, max_tokens=6000,
                 effort="", timeout_s=180, attempts=1))
+        if report is None:
+            # rc7d: 01.12 чат 4cca0375 — аккаунтный потолок 9router (8 conc)
+            # выключил и main, и M_MID подряд (503) → механическая сборка с
+            # сырыми английскими строками. Третья очередь — дешёвая модель:
+            # шанс пройти после восстановления лимита + короче промпт не нужен,
+            # тот же JSON-контракт.
+            log.warning("deep_research: synth failed on %s too — last try on %s",
+                        M_MID, self.cfg.cheap_model)
+            report = self._parse_synth(await self._llm(
+                request, user_dict, self.cfg.cheap_model, synth_msgs,
+                json_mode=True, temperature=0.3, max_tokens=6000,
+                effort="", timeout_s=120, attempts=1))
         self._mark(ctx, "synth")
         if report and re.search(
                 r"memory[-_]context|System note|User Representation|"
@@ -2285,7 +2297,7 @@ class ManifoldPipe:
         return SimpleNamespace(
             main_model=str(getattr(v, "dr_main_model", "") or "nd/gpt-oss-120b"),
             cheap_model=str(getattr(v, "dr_cheap_model", "") or "nd/gpt-oss-20b"),
-            concurrency=_i("dr_concurrency", 4),
+            concurrency=_i("dr_concurrency", 3),
             clarify=str(getattr(v, "dr_clarify", "auto") or "auto").lower(),
             plan_review=str(getattr(v, "dr_plan_review", "auto") or "auto").lower(),
             thinking=str(getattr(v, "dr_thinking", "medium") or "medium").lower(),
@@ -2442,6 +2454,27 @@ class ManifoldPipe:
     async def pipe(self, body: dict, __user__=None, __request__=None,
                    __chat_id__=None, __event_emitter__=None,
                    __event_call__=None, **kwargs):
+        # rc7c: обе копии пайпа (prod nd-router + canary ndrouter_v51) висят
+        # глобально и ОБОЕ обрабатывали каждый запрос — два DR-движка на один
+        # вопрос, двойной расход бюджета и 429/503 на потолке аккаунта 9router
+        # (01.12, чат 4cca0375). Пайп обрабатывает только «свою» модель: id
+        # функции виден в имени импортированного OWUI модуля
+        # (function_<id>_<uuid>). Чужие id из нашего же пространства имён —
+        # сквозной pass-through; незнакомые модели (ручные API-вызовы) — как
+        # раньше.
+        try:
+            _mod = str(self.__class__.__module__ or "")
+            if _mod.startswith("function_"):
+                _own = _mod[len("function_"):].rsplit("_", 1)[0]
+                _mpfx = str(body.get("model") or "").rsplit(".", 1)[0]
+                if _own and _mpfx in ("nd-router", "ndrouter_v51") \
+                        and _mpfx != _own:
+                    log.info("nd_router[%s]: request on model %r is not mine "
+                             "— pass-through", _own, body.get("model"))
+                    yield body
+                    return
+        except Exception:
+            log.warning("nd_router: ownership guard failed open")
         raw_model = str(body.get("model") or "")
         mode = raw_model.split(".", 1)[1] if "." in raw_model else raw_model
         if mode not in MANUAL and mode not in ("auto", "nosearch"):

@@ -2,6 +2,24 @@
 
 All notable changes to this repository. Format loosely follows Keep a Changelog.
 
+## [5.1.0-rc7d] — 2026-12-01 — canary+prod, evals 8/8 PASS (median 30.1s, all P→P)
+
+- **Synthesis retry chain 3 deep**: main → `M_MID` → `cfg.cheap_model` (20b).
+  A live pu'er chat died to mechanical assembly because 9router account-level
+  concurrency ceiling (8) returned 503 on both synth models within 5 s
+  (chat 4cca0375, concurrent load came from smoke runs). Cheap model is the
+  last-resort queue under the same JSON contract.
+- **DR default concurrency 4 → 3** (valve `dr_concurrency`) — a single chat
+  plus helper calls was edging into the account ceiling.
+- **Model-ownership guard** in `pipe()`: OWUI imports each function copy as
+  `function_<id>_<uuid>`; a copy now passes through (yields body unchanged)
+  on requests whose model prefix is the *other* copy's id. Protects against
+  double-fire if either copy is ever made global.
+- Prod+canary md5 `f140ba4bf7250c41d89adabfc3ee252a`; canary `ndrouter_v51`
+  set `is_active=false` afterwards (duplicate of prod in the model list —
+  ManifoldPipe display name is hardcoded in code). Re-enable before the next
+  pre-prod gate run.
+
 ## [5.1.0-rc7b] — 2026-12-01 — canary+prod, evals 8/8 PASS
 
 - **Forward path line-splitting bug** (root cause of raw-SSE leaking into
