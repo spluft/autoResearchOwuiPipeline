@@ -1,5 +1,5 @@
 """
-title: Авто Режим v5.1.0 rc4
+title: Авто Режим v5.1.0 rc5
 author: spluft
 version: 5.1.0
 license: MIT
@@ -767,7 +767,8 @@ class DeepResearchEngine:
 
     async def _llm(self, request, user_dict, model_id: str, messages: list,
                    json_mode: bool = False, temperature: float = 0.2,
-                   max_tokens: int = 1600, effort: str = ""):
+                   max_tokens: int = 1600, effort: str = "",
+                   timeout_s: float | None = None, attempts: int = 3):
         """Call OWUI's own model connections. Timeout + one retry. None on failure.
         v4: накапливает usage.total_tokens в self.usage_tokens."""
         if request is None or not model_id:
@@ -822,9 +823,9 @@ class DeepResearchEngine:
         eff = (effort or "").strip().lower()
         if eff and eff not in ("off", "none"):
             payload["reasoning_effort"] = eff
-        timeout = aiohttp.ClientTimeout(total=self.cfg.llm_timeout)
+        timeout = aiohttp.ClientTimeout(total=timeout_s or self.cfg.llm_timeout)
         last_err = None
-        for attempt in range(3):
+        for attempt in range(max(1, attempts)):
             body = dict(payload)
             if attempt == 0 and json_mode:
                 body["response_format"] = {"type": "json_object"}
@@ -1062,7 +1063,7 @@ class DeepResearchEngine:
         семафором dr_concurrency (gather, return_exceptions=True); ошибка одного
         запроса не убивает раунд. Время/гард проверяются до диспатча."""
         if ctx["search_rounds"] >= ctx["round_cap"]:
-            ctx["gaps"].append("search round budget exhausted")
+            ctx["gaps"].append("достигнут лимит раундов поиска")
             return []
         ctx["search_rounds"] += 1
         queries = [q for q in queries if isinstance(q, str) and q.strip()]
@@ -1678,7 +1679,7 @@ class DeepResearchEngine:
                 if not aq:
                     continue
                 if ctx["search_rounds"] + 1 > ctx["round_cap"]:
-                    ctx["gaps"].append(f"budget: adjacent area dropped: {str(a.get('objective',''))[:80]}")
+                    ctx["gaps"].append(f"бюджет исчерпан, смежная область пропущена: {str(a.get('objective',''))[:80]}")
                     continue
                 ctx["search_rounds"] += 1  # раунд зарезервирован
                 planned.append((a, aq))
@@ -1690,7 +1691,7 @@ class DeepResearchEngine:
             async def area_cycle(a, aq):
                 nonlocal wave_slots
                 if guard("wave2"):
-                    ctx["gaps"].append(f"time: adjacent area dropped: {str(a.get('objective',''))[:80]}")
+                    ctx["gaps"].append(f"не хватило времени, смежная область пропущена: {str(a.get('objective',''))[:80]}")
                     return
                 hits = await self._search_round(request, user_dict, aq, ctx, emit, "wave2")
                 ranked = self._rank(hits, target_words, ctx)
@@ -1802,7 +1803,7 @@ class DeepResearchEngine:
         log.info("deep_research: wave III start ledger=%d", len(ctx["ledger"]))
         await self._status(emit, "wave III: synthesizing")
         if ctx["json_failures"]:
-            ctx["gaps"].append(f"{ctx['json_failures']} LLM JSON failure(s) — affected claims downgraded")
+            ctx["gaps"].append(f"сбоев формата модели: {ctx['json_failures']} — связанные факты понижены в уверенности")
         sources, fetched_json = self._report_sources(ctx)
         sources_list = [r["url"] for r in ctx["ledger"]
                         if r.get("tier") != "REJECTED" and r.get("url")
@@ -1828,12 +1829,24 @@ class DeepResearchEngine:
                         _json.dumps([r["reason"] for r in ctx["rejected"]][:10], ensure_ascii=False) +
                         "\nDOCUMENTED GAPS (list under Unresolved): " +
                         _json.dumps(list(dict.fromkeys(ctx["gaps"]))[:12], ensure_ascii=False))
+        synth_msgs = [
+            {"role": "system", "content": synth_prompt.split("\n\nORIGINAL QUESTION")[0]},
+            {"role": "user", "content": "ORIGINAL QUESTION" + synth_prompt.split("\n\nORIGINAL QUESTION", 1)[1]}]
+        # v5.1 rc5: gpt-oss-120b на больших промптах стабильно не успевает в
+        # 90-секундный общий таймаут (наблюдение: 3x90с ретраев и fallback-отчёт).
+        # Синтез получает длинный один шанс, затем быстрый ретрай на M_MID.
         report = await self._llm(
-            request, user_dict, self.cfg.main_model,
-            [{"role": "system", "content": synth_prompt.split("\n\nORIGINAL QUESTION")[0]},
-             {"role": "user", "content": "ORIGINAL QUESTION" + synth_prompt.split("\n\nORIGINAL QUESTION", 1)[1]}],
+            request, user_dict, self.cfg.main_model, synth_msgs,
             json_mode=False, temperature=0.3, max_tokens=4000,
-            effort=str(getattr(self.cfg, "thinking", "") or ""))
+            effort=str(getattr(self.cfg, "thinking", "") or ""),
+            timeout_s=300, attempts=1)
+        if report is None:
+            log.warning("deep_research: synth slow/failed on %s — retry on %s",
+                        self.cfg.main_model, M_MID)
+            report = await self._llm(
+                request, user_dict, M_MID, synth_msgs,
+                json_mode=False, temperature=0.3, max_tokens=4000,
+                effort="", timeout_s=180, attempts=1)
         self._mark(ctx, "synth")
         if report and re.search(
                 r"memory[-_]context|System note|User Representation|"
@@ -1863,7 +1876,7 @@ class DeepResearchEngine:
             findings = [f for f in (parsed.get("findings") or []) if isinstance(f, dict)]
             remaining = [f for f in findings if f.get("severity") in ("blocker", "major")]
             for f in remaining:
-                ctx["gaps"].append(f"unresolved {f.get('severity')}: {str(f.get('problem', ''))[:100]}")
+                ctx["gaps"].append(f"не решено ({f.get('severity')}): {str(f.get('problem', ''))[:100]}")
             ctx["loop_line"] = f"critic loop: {len(findings)} findings, 0 fixed, 0 downgraded (quick: checklist read only)"
         else:
             parsed, failed = await self._llm_json(
@@ -1929,7 +1942,7 @@ class DeepResearchEngine:
                 remaining = [f for f in remaining if f.get("id") not in resolved_ids]
             # exhaustion: remaining blocker/major go to Unresolved (documented, not silent)
             for f in remaining:
-                ctx["gaps"].append(f"unresolved {f.get('severity')}: {str(f.get('problem', ''))[:100]}")
+                ctx["gaps"].append(f"не решено ({f.get('severity')}): {str(f.get('problem', ''))[:100]}")
             ctx["loop_line"] = f"critic loop: {len(findings)} findings, {fixed} fixed, {downgraded} downgraded"
         ctx["gates"]["G"] = "passed" if not remaining else f"partial — {len(remaining)} blocker/major in Unresolved"
         self._mark(ctx, "critic")
@@ -1961,7 +1974,11 @@ class DeepResearchEngine:
                  "citation_stripped=%r", mode, total, len(ctx["ledger"]),
                  self.usage_tokens, ctx["citation_line"])
         await self._status(emit, f"done: {total}s | ledger={len(ctx['ledger'])} | tokens={self.usage_tokens}")
-        return report + footer, None
+        # v5.1 rc5: служебный футер (gates/timing/tokens) — только по valve
+        # dr_debug_footer; пользователю отдаём чистый отчёт.
+        if getattr(self.cfg, "debug_footer", False):
+            return report + footer, None
+        return report, None
 
     def _fallback_report(self, target, ctx, sources, lang) -> str:
         rows = [r for r in ctx["ledger"] if r.get("tier") != "REJECTED"]
@@ -1984,7 +2001,7 @@ class ManifoldPipe:
     поиска пайпа-соседа в реестре функций OWUI."""
 
     id = "nd_router_pipe"
-    name = "Авто Режим v5.1.0 rc4"
+    name = "Авто Режим v5.1.0 rc5"
 
     class Valves(BaseModel):
         enable_decisions: bool = True
@@ -2046,6 +2063,10 @@ class ManifoldPipe:
                                          "options": ["off", "low", "medium", "high"]}})
         dr_llm_timeout: int = Field(default=90,
                                     description="Таймаут одного LLM-вызова DR, сек (с одним ретраем).")
+        dr_debug_footer: bool = Field(
+            default=False,
+            description="Показывать в отчёте служебный футер (timing, tokens, gates, "
+                        "support/citation pass). По умолчанию выключен — для отладки.")
         dr_wall_clock_seconds: int = Field(
             default=480,
             description="Общий бюджет DR, сек; при исчерпании — отчёт тем, что собрано.")
@@ -2124,6 +2145,7 @@ class ManifoldPipe:
             plan_review=str(getattr(v, "dr_plan_review", "auto") or "auto").lower(),
             thinking=str(getattr(v, "dr_thinking", "medium") or "medium").lower(),
             llm_timeout=_i("dr_llm_timeout", 90),
+            debug_footer=bool(getattr(v, "dr_debug_footer", False)),
             wall_clock_seconds=_i("dr_wall_clock_seconds", 480),
             report_language="auto",
             enable_gap_fill=True,
@@ -2445,12 +2467,13 @@ class ManifoldPipe:
                         personal, auth_hdr))
                 return
             if isinstance(result, PlanReview):
-                answer = self._format_plan_brief(result, dr_query, dr_mode)
                 # v5.1: карточка «Запускать/Поправить»; при её недоступности —
                 # ровно текстовый flow v5 (подтверждение следующим сообщением)
                 use_card = __event_call__ is not None and str(
                     getattr(self.valves, "dr_native_cards",
                             "auto")).lower() == "auto"
+                answer = self._format_plan_brief(result, dr_query, dr_mode,
+                                                 visible_marker=not use_card)
                 async for chunk in self._emit_report(answer, done=not use_card):
                     yield chunk
                 if honcho_on and text:
@@ -2691,8 +2714,10 @@ class ManifoldPipe:
         raw = f"{(query or '')[:2000]}\x00{mode or 'auto'}"
         return _b64.urlsafe_b64encode(raw.encode("utf-8")).decode("ascii").rstrip("=")
 
-    def _format_plan_brief(self, pr, original_query, mode_hint):
-        """v5: человекочитаемый research brief + скрытый DRQ для следующего хода."""
+    def _format_plan_brief(self, pr, original_query, mode_hint, visible_marker=True):
+        """v5: человекочитаемый research brief + скрытый DRQ для следующего хода.
+        rc5: visible_marker=False — только HTML-комментарий DRQ (для карточного
+        flow: [[DR-PLAN]] не должен светиться в отрендеренном сообщении)."""
         p, b = pr.plan or {}, pr.budget or {}
         mode = pr.mode if pr.mode in MODE_BUDGETS else "standard"
         lines = ["🗺️ **План исследования** — подтверди или поправь (бюджет ещё не потрачен):", ""]
@@ -2748,7 +2773,8 @@ class ManifoldPipe:
             f"{b.get('areas', 0)} · докопка пробелов: {b.get('gapfill_queries', 0)} запросов")
         lines += ["", "Напиши **«ок»** — запускаю, или правки: что добавить/убрать/"
                   "сузить, язык отчёта и т.п. (правки обязательны для плана).",
-                  "", PLAN_MARKER + "<!--DRQ:" + self._drq_token(original_query, mode) + "-->"]
+                  "", (PLAN_MARKER + "<!--DRQ:" if visible_marker else "<!--DRQ:")
+                  + self._drq_token(original_query, mode) + "-->"]
         return "\n".join(lines)
 
     async def _emit_report(self, report, done=True):
