@@ -1,7 +1,7 @@
 """
-title: Авто Режим v5.0.0
+title: Авто Режим v5.1.0
 author: spluft
-version: 5.0.0
+version: 5.1.0
 license: MIT
 description: >
   Единая точка входа: nd-adapter /decisions определяет домен и сложность ->
@@ -1414,7 +1414,8 @@ class DeepResearchEngine:
 
     # ------------------------------------------------------------------ main
 
-    async def run(self, query, mode_hint, emit, user_dict, history=None):
+    async def run(self, query, mode_hint, emit, user_dict, history=None,
+                skip_gates=False):
         """Главный вход движка. Возвращает готовый отчёт (str) или ClarifyRequest.
         mode_hint: 'auto' | quick | standard | deep."""
         user_dict = user_dict or {}
@@ -1522,13 +1523,18 @@ class DeepResearchEngine:
                  len(plan.get("areas") or []), failed)
 
         # Phase 3.5 (v4): уточняющий раунд (только standard/deep, 1 раз)
-        clar = await self._clarify_gate(request, user_dict, query, plan, ctx, emit, mode)
+        if skip_gates:
+            self._mark(ctx, "clarify")
+            clar = None
+        else:
+            clar = await self._clarify_gate(request, user_dict, query, plan, ctx, emit, mode)
         if clar is not None:
             return clar, None
 
         # Phase 3.6 (v5): план пользователю на утверждение (до траты бюджета, 1 раз)
         if str(getattr(self.cfg, "plan_review", "auto")).lower() == "auto" \
-                and mode in ("standard", "deep") and not ctx.get("plan_marker_present"):
+                and mode in ("standard", "deep") and not ctx.get("plan_marker_present") \
+                and not skip_gates:
             await self._status(emit, "wave I: plan review — waiting for user approval")
             log.info("deep_research: plan review requested mode=%s", mode)
             return PlanReview(plan, mode, budget), None
@@ -1969,6 +1975,13 @@ class ManifoldPipe:
                         "(только standard/deep, 1 раунд): auto | off.",
             json_schema_extra={"input": {"type": "select",
                                          "options": ["auto", "off"]}})
+        dr_native_cards: str = Field(
+            default="auto",
+            description="v5.1: нативные OWUI-карточки (ask_user) для подтверждения "
+                        "плана и уточняющего раунда: auto | off. Без socket-сессии "
+                        "(API-вызов) — автоматически текстовый фолбэк.",
+            json_schema_extra={"input": {"type": "select",
+                                         "options": ["auto", "off"]}})
         dr_thinking: str = Field(
             default="medium",
             description="v5: reasoning_effort для синтеза и критика DR (аналог thinking): "
@@ -2157,7 +2170,7 @@ class ManifoldPipe:
     # ------- Deep Research: прямой вызов встроенного движка (v4) -------
 
     async def _run_deep_research(self, query, dr_mode, __request__, __user__,
-                                 emitter, body):
+                                 emitter, body, skip_gates=False):
         cfg = self._dr_cfg()
         log.info("nd_router DR: invoking embedded engine mode=%s main=%s cheap=%s "
                  "conc=%s clarify=%s timeout=%s",
@@ -2178,7 +2191,8 @@ class ManifoldPipe:
             engine.run(query, dr_mode, emitter,
                        __user__ if isinstance(__user__, dict) else {},
                        history={"last_assistant": last_assistant,
-                                "recent_assistants": _recent_assistant_blob(body)}),
+                                "recent_assistants": _recent_assistant_blob(body)},
+                       skip_gates=skip_gates),
             timeout=int(self.valves.dr_timeout or 540))
         if isinstance(result, ClarifyRequest):
             log.info("nd_router DR: clarify requested (%d questions)",
@@ -2203,7 +2217,8 @@ class ManifoldPipe:
     # ------- главный поток -------
 
     async def pipe(self, body: dict, __user__=None, __request__=None,
-                   __chat_id__=None, __event_emitter__=None, **kwargs):
+                   __chat_id__=None, __event_emitter__=None,
+                   __event_call__=None, **kwargs):
         raw_model = str(body.get("model") or "")
         mode = raw_model.split(".", 1)[1] if "." in raw_model else raw_model
         if mode not in MANUAL and mode not in ("auto", "nosearch"):
@@ -2317,6 +2332,48 @@ class ManifoldPipe:
                 log.exception("nd_router DR failed")
                 result = None
             if isinstance(result, ClarifyRequest):
+                # v5.1: нативная карточка ask_user; отказ/таймаут/нет сессии —
+                # точь-в-точь текстовый фолбэк v5 (вопросы + маркер в историю)
+                card_ans = None
+                if str(getattr(self.valves, "dr_native_cards", "auto")).lower() == "auto":
+                    card_ans = await self._ask_card(__event_call__, [
+                        {"id": "c%d" % (i + 1), "question": q,
+                         "options": [
+                             {"label": "Пропустить уточнение",
+                              "description": "исследуй как есть"},
+                             {"label": "Решай сам",
+                              "description": "разумные допущения модели"}]}
+                        for i, q in enumerate(result.questions)])
+                if card_ans is not None:
+                    def _clean(a):
+                        a = (a or "").strip()
+                        return "без уточнений" if (not a or "Пропустить" in a
+                                                   or "Решай сам" in a) else a
+                    merged = "; ".join(_clean(a) for a in card_ans)
+                    await self._status(__event_emitter__,
+                                       "\U0001F4AC уточнение получено — запускаю")
+                    try:
+                        cont = await self._run_deep_research(
+                            "%s | уточнение: %s" % (dr_query, merged), dr_mode,
+                            __request__, __user__, __event_emitter__, body,
+                            skip_gates=True)
+                    except Exception:
+                        log.exception("nd_router DR: clarify-card continue failed")
+                        cont = None
+                    if cont:
+                        async for chunk in self._emit_report(cont):
+                            yield chunk
+                        if honcho_on and text:
+                            asyncio.create_task(asyncio.to_thread(
+                                self._post_write, ws, peer,
+                                (f"owui-{peer}-{__chat_id__}" if __chat_id__
+                         else f"owui-{peer}-api-{_time.strftime('%Y%m%d')}"),
+                                f"owui-{peer}-meta" if peer else None,
+                                dr_query, cont, domain, depth, True,
+                                "deep-research", personal, auth_hdr))
+                        return
+                    log.info("nd_router DR: clarify-card continue empty — "
+                             "text fallback")
                 qs = "\n".join(f"{i}. {q}" for i, q in enumerate(result.questions, 1))
                 answer = ("Прежде чем запускать глубокое исследование, уточни пару "
                           "моментов:\n" + qs + "\n\n" + CLARIFY_MARKER)
@@ -2333,7 +2390,12 @@ class ManifoldPipe:
                 return
             if isinstance(result, PlanReview):
                 answer = self._format_plan_brief(result, dr_query, dr_mode)
-                async for chunk in self._emit_report(answer):
+                # v5.1: карточка «Запускать/Поправить»; при её недоступности —
+                # ровно текстовый flow v5 (подтверждение следующим сообщением)
+                use_card = __event_call__ is not None and str(
+                    getattr(self.valves, "dr_native_cards",
+                            "auto")).lower() == "auto"
+                async for chunk in self._emit_report(answer, done=not use_card):
                     yield chunk
                 if honcho_on and text:
                     asyncio.create_task(asyncio.to_thread(
@@ -2343,6 +2405,43 @@ class ManifoldPipe:
                         f"owui-{peer}-meta" if peer else None,
                         text, answer, domain, depth, False, "deep-research-plan",
                         personal, auth_hdr))
+                if use_card:
+                    card_ans = await self._ask_card(__event_call__, [{
+                        "id": "plan_run",
+                        "question": "Запускаем исследование по плану?",
+                        "options": [
+                            {"label": "\u2705 Запускать",
+                             "description": "волны поиска и полный отчёт"},
+                            {"label": "\u270F\uFE0F Хочу поправить",
+                             "description": "напишу правки следующим сообщением"}]}])
+                    if card_ans and "Запускать" in (card_ans[0] or ""):
+                        await self._status(__event_emitter__,
+                                           "\U0001F680 план подтверждён карточкой — запускаю")
+                        orig = v5q or dr_query
+                        try:
+                            cont = await self._run_deep_research(
+                                "%s | план подтверждён (без правок)" % orig,
+                                dr_mode, __request__, __user__,
+                                __event_emitter__, body, skip_gates=True)
+                        except Exception:
+                            log.exception("nd_router DR: plan-card continue failed")
+                            cont = None
+                        if cont:
+                            async for chunk in self._emit_report(cont):
+                                yield chunk
+                            if honcho_on and text:
+                                asyncio.create_task(asyncio.to_thread(
+                                    self._post_write, ws, peer,
+                                    (f"owui-{peer}-{__chat_id__}" if __chat_id__
+                         else f"owui-{peer}-api-{_time.strftime('%Y%m%d')}"),
+                                    f"owui-{peer}-meta" if peer else None,
+                                    orig, cont, domain, depth, True,
+                                    "deep-research", personal, auth_hdr))
+                            return
+                        log.info("nd_router DR: plan-card continue empty — "
+                                 "brief stays final")
+                    async for chunk in self._emit_report("", done=True):
+                        yield chunk
                 return
             if result:
                 async for chunk in self._emit_report(result):
@@ -2575,12 +2674,13 @@ class ManifoldPipe:
                   "", PLAN_MARKER + "<!--DRQ:" + self._drq_token(original_query, mode) + "-->"]
         return "\n".join(lines)
 
-    async def _emit_report(self, report):
+    async def _emit_report(self, report, done=True):
         for i in range(0, len(report), 1000):
             yield "data: " + _json.dumps(
                 {"choices": [{"delta": {"content": report[i:i + 1000]},
                               "finish_reason": None}]}) + "\n\n"
-        yield "data: [DONE]\n\n"
+        if done:
+            yield "data: [DONE]\n\n"
 
     def _post_write(self, ws, peer, sid, meta_sid, query, answer,
                     domain, depth, searched, model, personal, auth=None):
@@ -2620,6 +2720,53 @@ class ManifoldPipe:
                           json={"messages": msgs}, timeout=15)
         except Exception:
             log.exception("nd_router: honcho session write failed")
+
+    async def _ask_card(self, event_call, questions, timeout_ms=180000):
+        """v5.1: нативная OWUI-карточка ask_user через __event_call__
+        (request:user_input). questions: list of {id, question,
+        options:[{label,description}]} — валидатор OWUI требует 1-3 вопроса
+        и 2-3 опции. Возвращает list[str] ответов или None при недоступности
+        карточки/таймауте (контракт: error-dict, не exception) — вызывающий
+        код обязан деградировать на текст."""
+        if event_call is None:
+            return None
+        qs = []
+        for q in (questions or [])[:3]:
+            opts = [{"label": str(o.get("label") if isinstance(o, dict) else o)[:80],
+                     "description": str((o.get("description") if isinstance(o, dict)
+                                         else "") or "")[:160]}
+                    for o in (q.get("options") or [])[:3]]
+            while len(opts) < 2:
+                opts.append({"label": "Продолжить по своему усмотрению",
+                             "description": "модель решит сама"})
+            qs.append({"id": str(q.get("id") or "q%d" % (len(qs) + 1)),
+                       "question": str(q.get("question") or "")[:400],
+                       "options": opts[:3]})
+        if not qs:
+            return None
+        try:
+            resp = await event_call({"type": "request:user_input",
+                                     "data": {"questions": qs,
+                                              "allow_other": True,
+                                              "timeout_ms": int(timeout_ms)}})
+        except Exception:
+            log.exception("nd_router: event_call raise")
+            return None
+        if not isinstance(resp, dict) or resp.get("error"):
+            log.info("nd_router: ask_user card unavailable: %r", str(resp)[:160])
+            return None
+        ans = resp.get("answers")
+        if not isinstance(ans, list):
+            r = resp.get("response")
+            if isinstance(r, dict):
+                ans = r.get("answers")
+            elif isinstance(r, str):
+                ans = [r]
+        if not isinstance(ans, list) or not ans:
+            log.info("nd_router: ask_user card empty, keys=%s",
+                     sorted(resp.keys()) if isinstance(resp, dict) else resp)
+            return None
+        return [str(a) for a in ans]
 
     async def _status(self, emitter, text):
         if not emitter:
