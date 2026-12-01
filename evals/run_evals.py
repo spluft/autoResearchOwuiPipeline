@@ -33,6 +33,11 @@ REQUEST_TIMEOUT = 1200  # seconds, per request (same as probe6)
 DR_PLAN_MARKER = "[[DR-PLAN]]"
 REPORT_MARKERS = ("support pass", "ledger=", "## источники",
                 "[источник](", "сборка без llm-синтеза", "verified through")
+# rc7: for expect_report=False only pipe-mechanical strings count — a plain
+# answer may legitimately contain its own "## Источники" section (observed
+# flaky FAIL on override-dr-off: census answer cited sources on its own).
+REPORT_MARKERS_STRICT = ("support pass", "ledger=", "сборка без llm-синтеза",
+                         "verified through")
 
 
 def load_key(path):
@@ -132,7 +137,7 @@ def check(case, plan_text, final_text):
             if m not in low:
                 reasons.append("report marker missing: %r" % m)
     if a.get("expect_report") is False and a.get("expect_report") is not None:
-        if any(m in low for m in REPORT_MARKERS):
+        if any(m in low for m in REPORT_MARKERS_STRICT):
             reasons.append("unexpected DR report markers")
 
     if a.get("ledger_gt_zero"):

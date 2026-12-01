@@ -394,6 +394,31 @@ def _mem_sync(ws, peer, query):
         return ""
 
 
+def _unwrap_sse_text(s):
+    """rc7: 9router/vLLM для reasoning-моделей при stream=False иногда
+    возвращает сырой апстримный SSE прямо в поле content — разбираем его и
+    собираем обратно только delta.content (reasoning-канал наружу не пускаем)."""
+    if not s or "data: {" not in s or '"delta"' not in s:
+        return s
+    out = []
+    for line in s.splitlines():
+        line = line.strip()
+        if not line.startswith("data:"):
+            continue
+        payload = line[5:].strip()
+        if payload == "[DONE]":
+            break
+        try:
+            obj = _json.loads(payload)
+            d = (obj.get("choices") or [{}])[0]
+            delta = d.get("delta") or d.get("message") or {}
+            out.append(delta.get("content") or "")
+        except Exception:
+            continue
+    joined = "".join(out)
+    return joined if joined.strip() else s
+
+
 def _internal_completion(model, messages, timeout, effort=None, auth=None):
     body = {"model": model, "messages": messages, "stream": False}
     if effort:
@@ -413,8 +438,9 @@ def _internal_completion(model, messages, timeout, effort=None, auth=None):
         log.warning("nd_router: internal completion HTTP %s (model=%s)", r.status_code, model)
         return ""
     try:
-        return ((r.json().get("choices") or [{}])[0]
-                .get("message", {}).get("content") or "").strip()
+        return _unwrap_sse_text(
+            ((r.json().get("choices") or [{}])[0]
+             .get("message", {}).get("content") or "")).strip()
     except Exception:
         log.exception("nd_router: internal completion parse failed")
         return ""
@@ -871,7 +897,8 @@ class DeepResearchEngine:
                                 self.usage_tokens += int(tok)
                         except Exception:
                             log.exception("deep_research: usage accounting failed")
-                        content = (data["choices"][0]["message"].get("content") or "")
+                        content = _unwrap_sse_text(
+                            data["choices"][0]["message"].get("content") or "")
                         # v5-rc2: пустой content при finish_reason=length — gpt-oss
                         # сливает бюджет на анализ; это ретраибл, а не результат.
                         if not content.strip():
@@ -2839,22 +2866,54 @@ class ManifoldPipe:
                                               "finish_reason": None}]}) + "\n\n"
                             yield "data: [DONE]\n\n"
                             return
-                        async for raw in resp.content:
-                            line = raw.decode("utf-8", "replace").strip()
-                            if not line or not line.startswith("data:"):
-                                continue
-                            payload = line[5:].strip()
-                            if payload == "[DONE]":
-                                yield "data: [DONE]\n\n"
+                        # rc7: resp.content итерится TCP-чанками, НЕ строками.
+                        # Раньше чанк с несколькими data-строками проходил как
+                        # одна «строка», JSON-парс падал, и сырой SSE-блоб
+                        # уезжал в контент пользователю (01.12: dr-off дал
+                        # 64K сырого SSE). Режем буфер строго по \n.
+                        buf = b""
+                        done = False
+                        async for raw in resp.content.iter_any():
+                            buf += raw
+                            while True:
+                                nl = buf.find(b"\n")
+                                if nl < 0:
+                                    break
+                                line = buf[:nl].decode("utf-8", "replace").strip()
+                                buf = buf[nl + 1:]
+                                if not line or not line.startswith("data:"):
+                                    continue
+                                payload = line[5:].strip()
+                                if payload == "[DONE]":
+                                    yield "data: [DONE]\n\n"
+                                    done = True
+                                    break
+                                try:
+                                    obj = _json.loads(payload)
+                                    d = (obj.get("choices") or [{}])[0]
+                                    acc += ((d.get("delta") or {}).get("content")
+                                            or d.get("message", {}).get("content") or "")
+                                except Exception:
+                                    log.exception("nd_router: sse chunk parse failed")
+                                yield line + "\n\n"
+                            if done:
                                 break
+                        tail = buf.decode("utf-8", "replace").strip()
+                        if tail.startswith("data:") and tail != "data: [DONE]":
                             try:
-                                obj = _json.loads(payload)
+                                obj = _json.loads(tail[5:].strip())
                                 d = (obj.get("choices") or [{}])[0]
                                 acc += ((d.get("delta") or {}).get("content")
                                         or d.get("message", {}).get("content") or "")
+                                yield tail + "\n\n"
                             except Exception:
-                                log.exception("nd_router: sse chunk parse failed")
-                            yield line + "\n\n"
+                                log.warning("nd_router: trailing sse unparsable")
+                        elif tail == "data: [DONE]":
+                            yield "data: [DONE]\n\n"
+                        elif buf.strip():
+                            # не-SSE мусор в хвосте — не отдаём пользователю
+                            log.warning("nd_router: dropped %d trailing bytes",
+                                        len(buf))
             except Exception as e:
                 log.exception("nd_router: forward stream failed")
                 err = {"error": {"detail": f"nd-router v4 pipe: {e}"}}

@@ -2,6 +2,32 @@
 
 All notable changes to this repository. Format loosely follows Keep a Changelog.
 
+## [5.1.0-rc7] — 2026-12-01 — canary
+
+- **Synthesis runs in JSON mode** (`{"report": "<markdown>"}` via the proven
+  response_format=json_object path). Real-incident root cause (chat
+  ec0230dd, pu'er query): with `reasoning_effort` set, gpt-oss-120b dumped its
+  entire English chain-of-thought into `content` («Documented Gaps / Map to
+  Structure / Draft Generation»), burned the whole 4000-token budget and never
+  generated the report — the user received plan text + monologue + headings
+  with an empty body («результата нет, но ход рисерча есть»). JSON mode is the
+  only reliable guard observed on this stack (same medicine that fixed planner
+  JSON calls). Budget raised to 6000 tokens.
+- **`_parse_synth`**: parses the JSON contract, falls back to the monologue
+  sanitizer for non-JSON output, and rejects unusable results (<300 chars
+  after cleaning) → retry on gpt-oss-20b → mechanical assembly. A truncated
+  monologue-only output can never reach the user as a «report» again.
+- **`_strip_synth_monologue`**: Cyrillic-ratio gate — only touches outputs
+  that start Latin; cuts everything before the last direct-answer heading
+  (handles `# 1. Прямой ответ`, bold and quoted variants) or after the last
+  monologue marker (`Draft structure`, `Self-Correction`, `Let's …`).
+- **Plan-review card flow no longer merges plan into the report message**:
+  the brief is no longer streamed as content in card mode (it used to
+  concatenate with the report into one message); the card question now carries
+  a ≤400-char digest (target + areas + mode). Choosing «Хочу поправить» or
+  losing the WS card emits the full brief with the visible `[[DR-PLAN]]`
+  marker as before.
+
 ## [5.1.0-rc6d/rc6e] — 2026-12-01 — canary, evals 8/8 PASS (gate cleared)
 
 - **rc6d**: every DR report now ends with a compact `## Источники` block (deduped URLs from
