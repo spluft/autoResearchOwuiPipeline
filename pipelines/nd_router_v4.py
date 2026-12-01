@@ -1,5 +1,5 @@
 """
-title: Авто Режим v5.1.0 rc6d
+title: Авто Режим v5.1.0 rc6e
 author: spluft
 version: 5.1.0
 license: MIT
@@ -2051,7 +2051,7 @@ class ManifoldPipe:
     поиска пайпа-соседа в реестре функций OWUI."""
 
     id = "nd_router_pipe"
-    name = "Авто Режим v5.1.0 rc6d"
+    name = "Авто Режим v5.1.0 rc6e"
 
     class Valves(BaseModel):
         enable_decisions: bool = True
@@ -2771,12 +2771,29 @@ class ManifoldPipe:
                 err = {"error": {"detail": f"nd-router v4 pipe: {e}"}}
                 yield "data: " + _json.dumps(err) + "\n\n"
                 yield "data: [DONE]\n\n"
+                return
             finally:
                 if honcho_on and text:
                     asyncio.create_task(asyncio.to_thread(
                         self._post_write, ws, peer, sid, meta_sid, text, acc,
                         domain, depth, bool(evidence), model, personal,
                         auth_hdr))
+
+            # rc6d: upstream вернул пустой стрим (reasoning-only / обрыв) —
+            # пользователь видит молчание. Один недстриминговый ретрай.
+            if not acc.strip():
+                log.warning("nd_router: forward produced empty content "
+                            "(model=%s) — non-stream retry", model)
+                fb = await asyncio.to_thread(
+                    _internal_completion, model,
+                    fwd.get("messages") or msgs, 90, None,
+                    headers.get("Authorization"))
+                if fb and fb.strip():
+                    yield "data: " + _json.dumps(
+                        {"choices": [{"delta": {"content": fb},
+                                      "finish_reason": None}]}) + "\n\n"
+                    acc = fb
+                yield "data: [DONE]\n\n"
 
         async for chunk in run():
             yield chunk

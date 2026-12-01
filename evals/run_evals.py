@@ -84,6 +84,8 @@ def chat(base_url, key, model, messages, timeout=REQUEST_TIMEOUT, retries=1):
 
 
 def _throttled(text):
+    if len((text or "").strip()) < 5:
+        return True  # пустой/почти пустой стрим — транзиент, не поведение
     low = (text or "").lower()
     return ("вверх по потоку http" in low or "слишком много одновременных" in low
             or "http 503" in low or "http 429" in low)
