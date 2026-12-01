@@ -1,5 +1,5 @@
 """
-title: Авто Режим v5.1.0 rc3
+title: Авто Режим v5.1.0 rc4
 author: spluft
 version: 5.1.0
 license: MIT
@@ -131,10 +131,21 @@ def _norm(q):
     return " ".join((q or "").lower().split())
 
 
+_OUI_MEM_RE = re.compile(r"<memory[_-]context\b[^>]*>.*?</memory[_-]context\s*>",
+                         re.S | re.I)
+
+
+def _strip_owui_memory(t):
+    """OWUI personalization injects <memory_context> into the user message
+    before pipes run; the pipe must not treat it as query/DR material."""
+    t = _OUI_MEM_RE.sub(" ", t or "")
+    return re.sub(r"[ \t]{2,}", " ", t).strip()
+
+
 def _last_user(body):
     for m in reversed(body.get("messages", [])):
         if m.get("role") == "user" and isinstance(m.get("content"), str):
-            t = m["content"].strip()
+            t = _strip_owui_memory(m["content"])
             if t:
                 return t[:4000]
     return ""
@@ -353,6 +364,12 @@ def _mem_sync(ws, peer, query):
                  "[SKILL_PRUNED]", "[CONTEXT COMPACTION")
         for item in data:
             c = (item.get("content") or "").strip().replace("\n", " ")
+            c = _OUI_MEM_RE.sub(" ", c)
+            c = re.sub(r"\[System note:[^\]]*\]", " ", c, flags=re.I)
+            for junk in ("## User Representation", "## Explicit Observations",
+                         "[User Memory]"):
+                c = c.replace(junk, " ")
+            c = re.sub(r"\s+", " ", c).strip()
             if not c or c.startswith(_SKIP):
                 continue
             parts.append("- " + c[:400])
@@ -901,6 +918,9 @@ class DeepResearchEngine:
     )
     P_PLANNER = (
         "You are the research planner. Given the user question, produce the research plan. "
+        "Write 'target' as the research TOPIC in the user's own language "
+        "(e.g. 'история чая пуэр и как его выбирать'), never as an agent task "
+        "like 'Provide/Compose/Supply'. "
         "Rules: restate the REAL decision behind the question (proxy questions hide real ones); "
         "list key entities/terminology incl. non-English synonyms; note temporal/version scope; "
         "list forbidden assumptions. Split into 2-6 honest areas (reject decorative buckets). "
@@ -1815,6 +1835,12 @@ class DeepResearchEngine:
             json_mode=False, temperature=0.3, max_tokens=4000,
             effort=str(getattr(self.cfg, "thinking", "") or ""))
         self._mark(ctx, "synth")
+        if report and re.search(
+                r"memory[-_]context|System note|User Representation|"
+                r"Explicit Observations", report, re.I):
+            log.warning("nd_router DR: synthesis regurgitated prompt context "
+                        "— discarded, using mechanical assembly")
+            report = None
         if report is None:
             # never hard-fail: assemble a minimal honest report from the ledger
             report = self._fallback_report(target, ctx, sources, lang)
@@ -1944,7 +1970,10 @@ class DeepResearchEngine:
                          for r in rows[:60])
         gaps = "\n".join(f"- {g}" for g in dict.fromkeys(ctx["gaps"]))
         label = ("Пробелы" if lang == "ru" else "Documented gaps")
-        return f"{head}\n\nTarget: {target}\n\n{body or '(no rows)'}\n\n## {label}\n{gaps}\n\n## Sources\n{sources}"
+        tgt = ("Цель" if lang == "ru" else "Target")
+        src = ("Источники" if lang == "ru" else "Sources")
+        return (f"{head}\n\n**{tgt}:** {target}\n\n{body or '(нет подтверждённых фактов)'}\n\n"
+                f"## {label}\n{gaps}\n\n## {src}\n{sources}")
 
 
 class ManifoldPipe:
@@ -1955,7 +1984,7 @@ class ManifoldPipe:
     поиска пайпа-соседа в реестре функций OWUI."""
 
     id = "nd_router_pipe"
-    name = "Авто Режим v5.1.0 rc3"
+    name = "Авто Режим v5.1.0 rc4"
 
     class Valves(BaseModel):
         enable_decisions: bool = True
@@ -2040,13 +2069,13 @@ class ManifoldPipe:
 
     def pipes(self):
         return [
-            {"id": "auto", "name": "Авто Режим"},
-            {"id": "chat", "name": "ND Router: чат (fast)"},
-            {"id": "code", "name": "ND Router: код (27b)"},
-            {"id": "math", "name": "ND Router: математика"},
-            {"id": "research", "name": "ND Router: ресёрч (deep)"},
-            {"id": "health", "name": "ND Router: здоровье"},
-            {"id": "nosearch", "name": "ND Router: без поиска"},
+            {"id": "auto", "name": " · авто"},
+            {"id": "chat", "name": " · чат (fast)"},
+            {"id": "code", "name": " · код (27b)"},
+            {"id": "math", "name": " · математика"},
+            {"id": "research", "name": " · ресёрч (deep)"},
+            {"id": "health", "name": " · здоровье"},
+            {"id": "nosearch", "name": " · без поиска"},
         ]
 
     # ------- valve helpers -------
@@ -2668,25 +2697,46 @@ class ManifoldPipe:
         mode = pr.mode if pr.mode in MODE_BUDGETS else "standard"
         lines = ["🗺️ **План исследования** — подтверди или поправь (бюджет ещё не потрачен):", ""]
         target = str(p.get("target") or "").strip()
+        tgt_n, q_n = _norm(target), _norm(str(original_query or ""))
+
+        def _echo(x):
+            # Деградированный (json_failed) планнер дублирует сырой запрос
+            # в target/key_questions/objective — такие дубли раздувают бриф.
+            xn = _norm(x)
+            if not xn:
+                return True
+            for ref in (tgt_n, q_n):
+                if ref and (xn == ref or xn in ref or ref in xn):
+                    return True
+            return False
+
         if target:
-            lines += [f"**Цель:** {target}", ""]
-        kqs = [str(k).strip() for k in (p.get("key_questions") or []) if str(k).strip()][:5]
+            lines += [f"**Цель:** {target[:300]}", ""]
+        kqs = [str(k).strip() for k in (p.get("key_questions") or []) if str(k).strip()]
+        kqs = [k for k in kqs if not _echo(k)][:5]
         if kqs:
             lines.append("**Ключевые вопросы:**")
             lines += [f"- {k}" for k in kqs]
             lines.append("")
         areas = [a for a in (p.get("areas") or []) if isinstance(a, dict)][:6]
-        if areas:
+        shown = []
+        for a in areas:
+            obj = str(a.get("objective") or "").strip()[:180]
+            qs = []
+            for q in (a.get("queries") or [])[:3]:
+                qq = (q.get("query") if isinstance(q, dict) else str(q))
+                qq = str(qq).strip().replace("`", "'")[:120]
+                if qq and not _echo(qq):
+                    qs.append(qq)
+            if _echo(obj) and not qs:
+                continue
+            shown.append((obj, qs))
+        if shown:
             lines.append("**Области и запросы:**")
-            for i, a in enumerate(areas, 1):
-                obj = str(a.get("objective") or "").strip()[:180]
+            for i, (obj, qs) in enumerate(shown, 1):
                 if obj:
                     lines.append(f"{i}. {obj}")
-                for q in (a.get("queries") or [])[:3]:
-                    qq = (q.get("query") if isinstance(q, dict) else str(q))
-                    qq = str(qq).strip().replace("`", "'")[:120]
-                    if qq:
-                        lines.append(f"   - «{qq}»")
+                lines += [f"   - «{qq}»" for qq in qs]
             lines.append("")
         fa = [str(x).strip() for x in (p.get("forbidden_assumptions") or []) if str(x).strip()][:4]
         if fa:
