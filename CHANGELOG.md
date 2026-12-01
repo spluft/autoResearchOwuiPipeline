@@ -2,6 +2,22 @@
 
 All notable changes to this repository. Format loosely follows Keep a Changelog.
 
+## [5.1.0-rc6d/rc6e] — 2026-12-01 — canary, evals 8/8 PASS (gate cleared)
+
+- **rc6d**: every DR report now ends with a compact `## Источники` block (deduped URLs from
+  sources_list, `[n] url` format matching the citation-pass host-line convention). Product
+  bug found via evals: once the debug footer was hidden (rc5), LLM-synthesis reports carried
+  NO source URLs at all — unverifiable reports (fallback path always listed them; synthesis
+  never did). Also restores eval DR-evidence markers.
+- **rc6e**: forward path non-stream retry when the upstream stream yields empty content
+  (measured: qwen3.8 reasoning-only stream → user receives a silent 1-char reply).
+- **rc6c**: backoff retries on 9router account-level throttling (429/503, shared ceiling
+  of 8 concurrent requests) in DR `_llm`, forward POST and `_internal_completion`;
+  evals treat throttled/empty responses as infra and retry the case.
+- **Evals**: baseline regenerated from rc6e green run (ndrouter_v51.auto, 8/8,
+  median 21.0s — higher than the pre-rc5 8.4s baseline BY DESIGN: synthesis gets a real
+  300s budget + throttle backoff instead of the old 90s-timeout mechanical fallbacks).
+
 ## [5.1.0-rc6b] — 2026-12-01 — canary (card-flow plan detection)
 
 - Plan-brief detection (`_last_assistant_has_plan`) now recognizes the card-flow brief

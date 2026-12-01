@@ -1,53 +1,53 @@
 {
-  "generated_at": 1796114263,
-  "model": "nd-router.auto",
+  "generated_at": 1796126535,
+  "model": "ndrouter_v51.auto",
   "cases": {
     "routing-gift-child": {
       "passed": true,
-      "latency_s": 6.2,
-      "resp_len": 562,
+      "latency_s": 43.5,
+      "resp_len": 2963,
       "reasons": []
     },
     "routing-psychology": {
       "passed": true,
-      "latency_s": 7.5,
-      "resp_len": 1179,
+      "latency_s": 21.0,
+      "resp_len": 4014,
       "reasons": []
     },
     "math-simple": {
       "passed": true,
-      "latency_s": 3.9,
-      "resp_len": 66,
+      "latency_s": 10.7,
+      "resp_len": 36,
       "reasons": []
     },
     "greeting": {
       "passed": true,
-      "latency_s": 2.6,
-      "resp_len": 84,
+      "latency_s": 5.9,
+      "resp_len": 83,
       "reasons": []
     },
     "override-dr-on": {
       "passed": true,
-      "latency_s": 132.0,
-      "resp_len": 1560,
+      "latency_s": 177.1,
+      "resp_len": 2501,
       "reasons": []
     },
     "override-dr-off": {
       "passed": true,
-      "latency_s": 15.7,
-      "resp_len": 913,
+      "latency_s": 88.7,
+      "resp_len": 1601,
       "reasons": []
     },
     "freshness-ai-news": {
       "passed": true,
-      "latency_s": 21.1,
-      "resp_len": 542,
+      "latency_s": 12.0,
+      "resp_len": 768,
       "reasons": []
     },
     "math-complex": {
       "passed": true,
-      "latency_s": 9.3,
-      "resp_len": 781,
+      "latency_s": 21.0,
+      "resp_len": 646,
       "reasons": []
     }
   }
