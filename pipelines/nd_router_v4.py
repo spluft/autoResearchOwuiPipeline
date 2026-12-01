@@ -1930,7 +1930,7 @@ class ManifoldPipe:
     поиска пайпа-соседа в реестре функций OWUI."""
 
     id = "nd_router_pipe"
-    name = "Авто Режим v5.0.0"
+    name = "Авто Режим v5.1.0 rc2"
 
     class Valves(BaseModel):
         enable_decisions: bool = True
