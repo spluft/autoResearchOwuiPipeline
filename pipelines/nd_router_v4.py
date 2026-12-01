@@ -1640,7 +1640,7 @@ class DeepResearchEngine:
             fallback={"issues": []}, max_tokens=1200)
         if failed:
             ctx["json_failures"] += 1
-            ctx["gaps"].append("fact-check JSON failed — claims capped at CLAIM (major)")
+            ctx["gaps"].append("проверка фактов сорвалась (формат ответа модели) — факты ограничены уровнем «утверждение»")
             ctx["factcheck_summary"] = "JSON failed → conservative"
         else:
             ctx["factcheck_summary"] = self._apply_factcheck(ctx, parsed.get("issues") or [])
@@ -1983,8 +1983,23 @@ class DeepResearchEngine:
     def _fallback_report(self, target, ctx, sources, lang) -> str:
         rows = [r for r in ctx["ledger"] if r.get("tier") != "REJECTED"]
         head = ("# Отчёт (сборка без LLM-синтеза)" if lang == "ru" else "# Report (assembled without synthesis model)")
-        body = "\n".join(f"- [{r.get('tier')}/{r.get('confidence')}] {r.get('claim','')} ({r.get('url')})"
-                         for r in rows[:60])
+        # rc5: человекочитаемые уровни вместо сырых [CLAIM/low]-токенов
+        tier_ru = {"FACT": "факт", "CLAIM": "утверждение",
+                   "INTERPRETATION": "мнение источника", "HYPOTHESIS": "гипотеза"}
+        conf_ru = {"high": "высокая", "medium": "средняя", "low": "низкая"}
+        _ord = ["FACT", "CLAIM", "INTERPRETATION", "HYPOTHESIS"]
+        _cf = {"high": 0, "medium": 1, "low": 2}
+        rows.sort(key=lambda r: (_ord.index(r["tier"]) if r.get("tier") in _ord else 9,
+                                 _cf.get(r.get("confidence"), 3)))
+        if lang == "ru":
+            body = "\n".join(
+                f"- **{tier_ru.get(r.get('tier'), 'утверждение')}** "
+                f"(уверенность: {conf_ru.get(r.get('confidence'), 'неизвестная')}) — "
+                f"{r.get('claim','')} ([источник]({r.get('url','')}))"
+                for r in rows[:60])
+        else:
+            body = "\n".join(f"- [{r.get('tier')}/{r.get('confidence')}] {r.get('claim','')} ({r.get('url')})"
+                             for r in rows[:60])
         gaps = "\n".join(f"- {g}" for g in dict.fromkeys(ctx["gaps"]))
         label = ("Пробелы" if lang == "ru" else "Documented gaps")
         tgt = ("Цель" if lang == "ru" else "Target")
