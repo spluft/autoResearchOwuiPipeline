@@ -2,6 +2,23 @@
 
 All notable changes to this repository. Format loosely follows Keep a Changelog.
 
+## [5.1.0-rc7b] — 2026-12-01 — canary+prod, evals 8/8 PASS
+
+- **Forward path line-splitting bug** (root cause of raw-SSE leaking into
+  user messages, 46–64K chars observed on /dr-off): `async for raw in
+  resp.content` iterates TCP chunks, not lines — a chunk containing several
+  `data:` lines failed JSON parsing and was yielded verbatim. Now a strict
+  `\n`-buffered splitter with trailing-fragment handling. This also explains
+  the earlier prod-smoke "report_has_sources" FAIL previously misattributed
+  to the checker.
+- **`_unwrap_sse_text` safety net** in `_llm` and `_internal_completion`:
+  9router/vLLM occasionally returns the upstream SSE body inside `content`
+  for `stream=false` calls to reasoning models — it is now unwrapped,
+  reasoning channel discarded (64K blob → 1.3K clean text on real samples).
+- **Evals**: negative cases (`expect_report=False`) now match only
+  pipe-mechanical markers — the census answer's own «## Источники» section
+  was flaking `override-dr-off` under the loose marker list.
+
 ## [5.1.0-rc7] — 2026-12-01 — canary
 
 - **Synthesis runs in JSON mode** (`{"report": "<markdown>"}` via the proven
