@@ -83,16 +83,29 @@ def chat(base_url, key, model, messages, timeout=REQUEST_TIMEOUT, retries=1):
     raise RuntimeError("request failed after %d retries: %s" % (retries, last_err))
 
 
+def _throttled(text):
+    low = (text or "").lower()
+    return ("вверх по потоку http" in low or "слишком много одновременных" in low
+            or "http 503" in low or "http 429" in low)
+
+
 def run_case(case, base_url, key, model_override=None):
     model = model_override or case.get("model") or DEFAULT_MODEL
     msgs = [{"role": "user", "content": case["user_query"]}]
     t0 = time.time()
     plan_text = chat(base_url, key, model, msgs)
+    if _throttled(plan_text):
+        time.sleep(30)
+        t0 = time.time()
+        plan_text = chat(base_url, key, model, msgs)
     final_text = plan_text
     if case.get("messages_mode") == "two_round":
         msgs.append({"role": "assistant", "content": plan_text})
         msgs.append({"role": "user", "content": case.get("confirm_word", "ок")})
         final_text = chat(base_url, key, model, msgs)
+        if _throttled(final_text) and not _throttled(plan_text):
+            time.sleep(30)
+            final_text = chat(base_url, key, model, msgs)
     return plan_text, final_text, time.time() - t0
 
 

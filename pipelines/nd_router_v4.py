@@ -1,5 +1,5 @@
 """
-title: Авто Режим v5.1.0 rc6b
+title: Авто Режим v5.1.0 rc6c
 author: spluft
 version: 5.1.0
 license: MIT
@@ -399,11 +399,16 @@ def _internal_completion(model, messages, timeout, effort=None, auth=None):
     if effort:
         body["reasoning_effort"] = effort
     headers = {"Authorization": auth} if auth else {}
-    try:
-        r = requests.post(INTERNAL, json=body, timeout=timeout, headers=headers)
-    except Exception:
-        log.exception("nd_router: internal completion failed (model=%s)", model)
-        return ""
+    for _a in range(3):
+        try:
+            r = requests.post(INTERNAL, json=body, timeout=timeout, headers=headers)
+        except Exception:
+            log.exception("nd_router: internal completion failed (model=%s)", model)
+            return ""
+        if r.status_code in (429, 503) and _a < 2:
+            _time.sleep(4 * (_a + 1))  # аккаунтный троттлинг 9router
+            continue
+        break
     if not r.ok:
         log.warning("nd_router: internal completion HTTP %s (model=%s)", r.status_code, model)
         return ""
@@ -852,6 +857,11 @@ class DeepResearchEngine:
                     async with session.post(request_url, json=body, headers=headers) as resp:
                         if resp.status != 200:
                             last_err = f"http {resp.status}"
+                            if resp.status in (429, 503):
+                                # аккаунтный троттлинг 9router (потолок
+                                # одновременных запросов): мгновенный ретрай
+                                # бессмысленен — ждём с бэклоффом
+                                await asyncio.sleep(4 * (attempt + 1))
                             continue
                         data = await resp.json()
                         try:
@@ -2028,7 +2038,7 @@ class ManifoldPipe:
     поиска пайпа-соседа в реестре функций OWUI."""
 
     id = "nd_router_pipe"
-    name = "Авто Режим v5.1.0 rc6b"
+    name = "Авто Режим v5.1.0 rc6c"
 
     class Valves(BaseModel):
         enable_decisions: bool = True
@@ -2704,8 +2714,20 @@ class ManifoldPipe:
             acc = ""
             try:
                 async with aiohttp.ClientSession() as s:
-                    async with s.post(INTERNAL, json=fwd, headers=headers,
-                                      cookies=cookies) as resp:
+                    resp = None
+                    for _a in range(3):
+                        resp = await s.post(INTERNAL, json=fwd, headers=headers,
+                                            cookies=cookies)
+                        if resp.status in (429, 503) and _a < 2:
+                            _st = resp.status
+                            await resp.text()
+                            resp.close()
+                            log.info("nd_router: forward throttled http %s, "
+                                     "retry %d", _st, _a + 1)
+                            await asyncio.sleep(4 * (_a + 1))
+                            continue
+                        break
+                    async with resp:
                         if resp.status != 200:
                             txt = (await resp.text())[:300]
                             msg = (f"\n\n⚠️ ND Router: вверх по потоку HTTP "
