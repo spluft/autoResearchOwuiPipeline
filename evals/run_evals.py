@@ -106,6 +106,11 @@ def check(case, plan_text, final_text):
     if a.get("expect_dr_plan") is False and has_plan:
         reasons.append("unexpected [[DR-PLAN]] (DR should be off)")
 
+    if a.get("expect_dr_evidence") is True:
+        has_report = any(m in low for m in REPORT_MARKERS)
+        if not (has_plan or has_report):
+            reasons.append("no DR evidence: neither [[DR-PLAN]] nor report markers")
+
     if a.get("expect_report") is True:
         for m in REPORT_MARKERS:
             if m not in low:
