@@ -1,7 +1,7 @@
 """
-title: Авто Режим v5.1.0 rc7
+title: Авто Режим
 author: spluft
-version: 5.1.0
+version: 0.2.0
 license: MIT
 description: >
   Единая точка входа: nd-adapter /decisions определяет домен и сложность ->
@@ -2248,14 +2248,14 @@ class DeepResearchEngine:
 
 
 class ManifoldPipe:
-    """Авто Режим v5.0.0 — manifold-пайп роутера OWUI.
+    """Авто Режим v0.2.0 — manifold-пайп роутера OWUI.
 
     Модуль id остаётся 'nd_router_pipe'. DR вызывается напрямую встроенным
     движком DeepResearchEngine — никаких function-to-function вызовов и
     поиска пайпа-соседа в реестре функций OWUI."""
 
     id = "nd_router_pipe"
-    name = "Авто Режим v5.1.0 rc7"
+    name = "Авто Режим"
 
     class Valves(BaseModel):
         enable_decisions: bool = True

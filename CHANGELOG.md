@@ -2,6 +2,22 @@
 
 All notable changes to this repository. Format loosely follows Keep a Changelog.
 
+## [0.2.0] — 2026-12-02 — release (prod), squashed master
+
+- **Adaptive report structure (rc7i/j/k)**: the planner now designs the report
+  skeleton per query (`structure` in plan JSON, shown as an editable
+  «Структура отчёта» block on the plan card); synthesis must follow it as
+  `## ` markdown headings with report-language titles.
+- **Report beautification (rc7k)**: H1 title, direct answer in blockquote,
+  bold key facts, lists for criteria/steps, tables for 3+ comparisons.
+- **Deep budget (rc7h)**: dr_timeout 1500s, wave guard wall_clock 1020s,
+  synth chain 240/180/150; critic/factcheck run without thinking (JSON
+  hygiene), AT-MOST-6 caps, unclosed-fence salvage.
+- **Statuses in Russian**, sources block on every report, 0 hallucinated
+  citations in live tests (citation pass strips invented ones).
+- Display name no longer carries a version: OWUI shows «Авто Режим · авто»
+  (+ · чат/· код/…); project version 0.2.0 lives in the manifest + CHANGELOG.
+
 ## [5.1.0-rc7d] — 2026-12-01 — canary+prod, evals 8/8 PASS (median 30.1s, all P→P)
 
 - **Synthesis retry chain 3 deep**: main → `M_MID` → `cfg.cheap_model` (20b).
