@@ -2023,7 +2023,14 @@ class DeepResearchEngine:
                 "above), 7) recommendations ONLY if the question asked for them, "
                 "tagged [recommendation], 8) '## " + _h3 + "', 9) numbered source "
                 "list (only URLs marked fetched, with what each was used for). ")
-        synth_prompt = (self.P_SYNTH.replace("{LANG}", "Russian" if lang == "ru" else "English").replace("{STRUCT}", _struct_txt) +
+        _fmt = ("Formatting: first line of the report is an H1 title "
+            "'# <report title>' reflecting the question; the direct answer goes "
+            "in a '> ' blockquote; key terms, dates and decision-critical numbers "
+            "are **bold**; use bulleted/numbered lists for criteria, steps and "
+            "checklists and a markdown table when comparing 3+ items or "
+            "tabular parameters; paragraphs of 2-5 sentences, no walls of text; "
+            "no emoji. ")
+        synth_prompt = (self.P_SYNTH.replace("{LANG}", "Russian" if lang == "ru" else "English").replace("{STRUCT}", _struct_txt + _fmt) +
                         _depth_extra +
                         "\n\nORIGINAL QUESTION: " + query[:1200] +
                         "\nRESEARCH TARGET: " + target +
