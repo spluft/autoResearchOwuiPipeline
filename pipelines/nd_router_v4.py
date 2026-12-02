@@ -1023,7 +1023,16 @@ class DeepResearchEngine:
         "was approved, stay faithful to it. Reply ONLY JSON: "
         '{"target":"one sentence","key_questions":["..."],'
         '"areas":[{"objective":"...","queries":[{"query":"...","purpose":"...","perspective":"..."}]}],'
-        '"forbidden_assumptions":["..."]}'
+        '"forbidden_assumptions":["..."],"structure":["...","..."]}'
+        ' "structure": the report skeleton designed for THIS question — 3-7 ordered '
+        'section titles in the language of the question, specific to its shape '
+        '(history question -> chronological sections; "how to choose" -> practical '
+        'criteria + checklist + pitfalls; comparison -> one section per item plus a '
+        'comparison; decision question -> options/trade-offs/recommendation). '
+        'Concrete topic-tied titles, not generic ("key findings"). Do NOT include '
+        'closing sections (contradictions/limitations, unresolved questions, '
+        'sources) — those are appended mechanically. Structure edits in план '
+        'правки are BINDING like everything else.'
     )
     P_CLARIFY = (
         "You decide if a research question needs a clarifying round before spending "
@@ -1085,12 +1094,7 @@ class DeepResearchEngine:
         "LANGUAGE as the ORIGINAL QUESTION below (translate foreign-language ledger rows "
         "and quotes; URLs stay as-is), answering the ORIGINAL "
         "question. Use ONLY the ledger rows and fetched sources provided — no new claims, no "
-        "training knowledge. Structure: 1) direct answer first (2-4 sentences), 2) key findings, "
-        "3) adjacent context in its own subsections if present, 4) detailed investigation by "
-        "area (not by source), 5) contradictions & limitations, 6) conclusions (nothing not "
-        "established above), 7) recommendations ONLY if the question asked for them, tagged "
-        "[recommendation], 8) unresolved questions, 9) numbered source list (only URLs marked "
-        "fetched, with what each was used for). Citations [n] sit next to the claims they "
+        "training knowledge. {STRUCT} Citations [n] sit next to the claims they "
         "support. Rows may carry support=insufficient|contradicted — never present such "
         "claims as established; use them only as caveats or in Contradictions. "
         "No marketing adjectives. LANGUAGE: {LANG}. "
@@ -1721,6 +1725,8 @@ class DeepResearchEngine:
         if not isinstance(target, str):
             target = query
         key_questions = plan.get("key_questions") or [query]
+        ctx["structure"] = [str(s)[:90] for s in (plan.get("structure") or [])
+                           if isinstance(s, (str, int)) and str(s).strip()][:7]
         ctx["plan_context"] = ("RESEARCH TARGET: " + target +
                                "\nKEY QUESTIONS: " + _json.dumps(key_questions[:6], ensure_ascii=False))
         ctx["gates"]["A"] = "passed" if not failed else "degraded (fallback plan)"
@@ -1993,7 +1999,24 @@ class DeepResearchEngine:
                 "length target 1300-2000 words; prefer prose over bullet "
                 "lists (bullets only for genuinely enumerative material); "
                 "keep the section order from the instructions above.\n")
-        synth_prompt = (self.P_SYNTH.replace("{LANG}", "Russian" if lang == "ru" else "English") +
+        _struct = ctx.get("structure") or []
+        if _struct:
+            _struct_txt = ("Structure: 1) direct answer first (2-4 sentences); "
+                "2) then follow EXACTLY this section outline designed for this "
+                "question: " + " | ".join(_struct) + ". Merge or rename a section "
+                "only if the evidence cannot support it. 3) then contradictions & "
+                "limitations, 4) unresolved questions, 5) numbered source list "
+                "(only URLs marked fetched, with what each was used for). ")
+        else:
+            _struct_txt = ("Structure: 1) direct answer first (2-4 sentences), "
+                "2) key findings, 3) adjacent context in its own subsections if "
+                "present, 4) detailed investigation by area (not by source), "
+                "5) contradictions & limitations, 6) conclusions (nothing not "
+                "established above), 7) recommendations ONLY if the question asked "
+                "for them, tagged [recommendation], 8) unresolved questions, "
+                "9) numbered source list (only URLs marked fetched, with what each "
+                "was used for). ")
+        synth_prompt = (self.P_SYNTH.replace("{LANG}", "Russian" if lang == "ru" else "English").replace("{STRUCT}", _struct_txt) +
                         _depth_extra +
                         "\n\nORIGINAL QUESTION: " + query[:1200] +
                         "\nRESEARCH TARGET: " + target +
@@ -3081,6 +3104,11 @@ class ManifoldPipe:
         if kqs:
             lines.append("**Ключевые вопросы:**")
             lines += [f"- {k}" for k in kqs]
+            lines.append("")
+        _st = [str(s).strip() for s in (p.get("structure") or []) if str(s).strip()][:7]
+        if _st:
+            lines.append("**Структура отчёта** (правь словами — станет скелетом ответа):")
+            lines += [f"{i+1}. {s}" for i, s in enumerate(_st)]
             lines.append("")
         areas = [a for a in (p.get("areas") or []) if isinstance(a, dict)][:6]
         shown = []
