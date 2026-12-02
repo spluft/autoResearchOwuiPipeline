@@ -972,6 +972,9 @@ class DeepResearchEngine:
         m = re.search(r"```(?:json)?\s*(.+?)```", text, re.S)
         if m:
             text = m.group(1).strip()
+        elif text.startswith("```"):
+            # rc7h: truncated output never closes the fence — strip opener
+            text = re.sub(r"^```(?:json)?\s*", "", text).rstrip("`").strip()
         try:
             return _json.loads(text)
         except Exception:
@@ -1366,7 +1369,7 @@ class DeepResearchEngine:
             line += " (JSON failed once — conservative)"
         ctx["support_line"] = line
         log.info("deep_research: %s", line)
-        await self._status(emit, "wave I: " + line)
+        await self._status(emit, "Читаю страницы и извлекаю факты: " + line)
         self._mark(ctx, "support")
 
     def _apply_factcheck(self, ctx, issues: list) -> str:
@@ -1583,7 +1586,7 @@ class DeepResearchEngine:
             # не переспрашиваем, максимум 1 раунд
             self._mark(ctx, "clarify")
             return None
-        await self._status(emit, "wave I: clarify requested — asking user")
+        await self._status(emit, "Уточняю детали запроса")
         self._mark(ctx, "clarify")
         return ClarifyRequest(parsed.get("questions") or [])
 
@@ -1676,7 +1679,7 @@ class DeepResearchEngine:
         # ---------------- Wave I ------------------------------------------
         log.info("deep_research: wave I start mode=%s fetch_cap=%d", mode, ctx["fetch_cap"])
         # Phase 1-3: planner
-        await self._status(emit, "wave I: planning")
+        await self._status(emit, "Строю план исследования")
         self._mark(ctx, "plan")
         parsed, failed = await self._llm_json(
             request, user_dict, self._model_for("planner"),
@@ -1738,7 +1741,7 @@ class DeepResearchEngine:
         if str(getattr(self.cfg, "plan_review", "auto")).lower() == "auto" \
                 and mode in ("standard", "deep") and not ctx.get("plan_marker_present") \
                 and not skip_gates:
-            await self._status(emit, "wave I: plan review — waiting for user approval")
+            await self._status(emit, "Жду подтверждения плана")
             log.info("deep_research: plan review requested mode=%s", mode)
             return PlanReview(plan, mode, budget), None
 
@@ -1759,7 +1762,7 @@ class DeepResearchEngine:
 
         # Phase 7 iterative: one gap round within budget (standard/deep)
         if mode != "quick" and ctx["search_rounds"] < ctx["round_cap"] and not guard("iter"):
-            await self._status(emit, "wave I: gap round")
+            await self._status(emit, "Добираю пробелы: новые запросы")
             parsed, failed = await self._llm_json(
                 request, user_dict, self._model_for("planner"),
                 [{"role": "system", "content": "Given the ledger, propose up to 3 NEW targeted queries "
@@ -1782,7 +1785,7 @@ class DeepResearchEngine:
             await self._support_pass(request, user_dict, ctx, emit)
 
         # Phase 8-9: contradiction / fact-check pass
-        await self._status(emit, "wave I: fact-check")
+        await self._status(emit, "Проверяю факты и противоречия")
         self._mark(ctx, "factcheck")
         rows_json = _json.dumps([{"row_id": r["id"], "claim": r.get("claim", "")[:200],
                                  "tier": r.get("tier"), "confidence": r.get("confidence"),
@@ -1791,7 +1794,7 @@ class DeepResearchEngine:
         parsed, failed = await self._llm_json(
             request, user_dict, self._model_for("critic"),
             [{"role": "system", "content": self.P_FACTCHECK},
-             {"role": "user", "content": ctx["plan_context"] + "\nROWS: " + rows_json}],
+             {"role": "user", "content": ctx["plan_context"] + "\nROWS: " + rows_json + "\n\nReturn AT MOST 6 issues, most severe first; empty list if none."}],
             fallback={"issues": []}, max_tokens=1200)
         if failed:
             ctx["json_failures"] += 1
@@ -1807,11 +1810,11 @@ class DeepResearchEngine:
         log.info("deep_research: wave I end ledger=%d fetches=%d/%d rounds=%d factcheck=%s",
                  len(ctx["ledger"]), ctx["fetch_count"], ctx["fetch_cap"],
                  ctx["search_rounds"], ctx["factcheck_summary"])
-        await self._status(emit, f"wave I done: ledger={len(ctx['ledger'])} fetches={ctx['fetch_count']}")
+        await self._status(emit, f"Планово собрано фактов: {len(ctx['ledger'])} fetches={ctx['fetch_count']}")
 
         # ---------------- Wave II -----------------------------------------
         if mode != "quick" and not guard("wave2") and ctx["search_rounds"] < ctx["round_cap"]:
-            await self._status(emit, "wave II: adjacent areas")
+            await self._status(emit, "Второй заход: смежные области")
             log.info("deep_research: wave II start (rounds=%d/%d areas_budget=%d)",
                      ctx["search_rounds"], ctx["round_cap"], budget["areas"])
             self._mark(ctx, "wave2")
@@ -1959,7 +1962,7 @@ class DeepResearchEngine:
 
         # ---------------- Wave III ----------------------------------------
         log.info("deep_research: wave III start ledger=%d", len(ctx["ledger"]))
-        await self._status(emit, "wave III: synthesizing")
+        await self._status(emit, "Пишу финальный отчёт")
         if ctx["json_failures"]:
             ctx["gaps"].append(f"сбоев формата модели: {ctx['json_failures']} — связанные факты понижены в уверенности")
         sources, fetched_json = self._report_sources(ctx)
@@ -2015,14 +2018,14 @@ class DeepResearchEngine:
             max_tokens=8000 if mode == "deep" else 6000,
             effort="",  # rc7g: thinking на синтезе = x8 latency при том же
                         # качестве (bench 01.12: 35s/43cites vs 270s/timeout)
-            timeout_s=420, attempts=1))
+            timeout_s=240, attempts=1))
         if report is None:
             log.warning("deep_research: synth slow/failed on %s — retry on %s",
                         self.cfg.main_model, M_MID)
             report = self._parse_synth(await self._llm(
                 request, user_dict, M_MID, synth_msgs,
                 json_mode=True, temperature=0.3, max_tokens=6000,
-                effort="", timeout_s=300, attempts=1))
+                effort="", timeout_s=180, attempts=1))
         if report is None:
             # rc7d: 01.12 чат 4cca0375 — аккаунтный потолок 9router (8 conc)
             # выключил и main, и M_MID подряд (503) → механическая сборка с
@@ -2034,7 +2037,7 @@ class DeepResearchEngine:
             report = self._parse_synth(await self._llm(
                 request, user_dict, self.cfg.cheap_model, synth_msgs,
                 json_mode=True, temperature=0.3, max_tokens=6000,
-                effort="", timeout_s=240, attempts=1))
+                effort="", timeout_s=150, attempts=1))
         self._mark(ctx, "synth")
         if report and re.search(
                 r"memory[-_]context|System note|User Representation|"
@@ -2056,9 +2059,8 @@ class DeepResearchEngine:
             parsed, failed = await self._llm_json(
                 request, user_dict, self._model_for("critic"),
                 [{"role": "system", "content": self.P_CRITIC},
-                 {"role": "user", "content": "DRAFT:\n" + report[:9000]}],
-                fallback={"findings": []}, max_tokens=900,
-                effort=str(getattr(self.cfg, "thinking", "") or ""))
+                 {"role": "user", "content": "DRAFT:\n" + report[:9000] + "\n\nReturn AT MOST 6 findings, most severe first; empty list if none."}],
+                fallback={"findings": []}, max_tokens=900)
             if failed:
                 ctx["json_failures"] += 1
             findings = [f for f in (parsed.get("findings") or []) if isinstance(f, dict)]
@@ -2070,9 +2072,8 @@ class DeepResearchEngine:
             parsed, failed = await self._llm_json(
                 request, user_dict, self._model_for("critic"),
                 [{"role": "system", "content": self.P_CRITIC},
-                 {"role": "user", "content": "DRAFT:\n" + report[:9000]}],
-                fallback={"findings": []}, max_tokens=1200,
-                effort=str(getattr(self.cfg, "thinking", "") or ""))
+                 {"role": "user", "content": "DRAFT:\n" + report[:9000] + "\n\nReturn AT MOST 6 findings, most severe first; empty list if none."}],
+                fallback={"findings": []}, max_tokens=1200)
             if failed:
                 ctx["json_failures"] += 1
                 ctx["gaps"].append("critic JSON failed — report shipped with explicit unreviewed caveat (major)")
@@ -2240,7 +2241,7 @@ class ManifoldPipe:
             description="Порог авто-маршрута в DR: heavy | medium | off.",
             json_schema_extra={"input": {"type": "select",
                                          "options": ["heavy", "medium", "off"]}})
-        dr_timeout: int = Field(default=900,
+        dr_timeout: int = Field(default=1500,
                                 description="Таймаут Deep Research, сек; по истечении — ответ обычным путём.")
         # --- v4: встроенный движок Deep Research ---
         dr_main_model: str = Field(
@@ -2284,7 +2285,7 @@ class ManifoldPipe:
             description="Показывать в отчёте служебный футер (timing, tokens, gates, "
                         "support/citation pass). По умолчанию выключен — для отладки.")
         dr_wall_clock_seconds: int = Field(
-            default=480,
+            default=1020,
             description="Общий бюджет DR, сек; при исчерпании — отчёт тем, что собрано.")
 
     class UserValves(BaseModel):
@@ -2362,7 +2363,7 @@ class ManifoldPipe:
             thinking=str(getattr(v, "dr_thinking", "medium") or "medium").lower(),
             llm_timeout=_i("dr_llm_timeout", 90),
             debug_footer=bool(getattr(v, "dr_debug_footer", False)),
-            wall_clock_seconds=_i("dr_wall_clock_seconds", 480),
+            wall_clock_seconds=_i("dr_wall_clock_seconds", 1020),
             report_language="auto",
             enable_gap_fill=True,
             max_fetches_quick=4,
