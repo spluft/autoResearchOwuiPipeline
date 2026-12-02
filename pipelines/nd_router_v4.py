@@ -2000,22 +2000,29 @@ class DeepResearchEngine:
                 "lists (bullets only for genuinely enumerative material); "
                 "keep the section order from the instructions above.\n")
         _struct = ctx.get("structure") or []
+        _ru = lang == "ru"
+        _h1 = "Прямой ответ" if _ru else "Direct answer"
+        _h2 = "Противоречия и ограничения" if _ru else "Contradictions & Limitations"
+        _h3 = "Нерешённые вопросы" if _ru else "Unresolved Questions"
         if _struct:
-            _struct_txt = ("Structure: 1) direct answer first (2-4 sentences); "
-                "2) then follow EXACTLY this section outline designed for this "
-                "question: " + " | ".join(_struct) + ". Merge or rename a section "
-                "only if the evidence cannot support it. 3) then contradictions & "
-                "limitations, 4) unresolved questions, 5) numbered source list "
-                "(only URLs marked fetched, with what each was used for). ")
+            _struct_txt = ("Structure: every section of the report must be a "
+                "markdown '## ' heading (never a bare line), with heading text in "
+                "the report language. Order: 1) '## " + _h1 + "' (2-4 sentences); "
+                "2) then EXACTLY these sections, in this order, as '## ' headings: "
+                + " | ".join(_struct) + ". Merge or rename a section only if the "
+                "evidence cannot support it. 3) '## " + _h2 + "', 4) '## " + _h3
+                + "', 5) a numbered source list (only URLs marked fetched, with "
+                "what each was used for). ")
         else:
-            _struct_txt = ("Structure: 1) direct answer first (2-4 sentences), "
+            _struct_txt = ("Structure: every section must be a markdown '## ' "
+                "heading, heading text in the report language. "
+                "1) direct answer first (2-4 sentences), "
                 "2) key findings, 3) adjacent context in its own subsections if "
                 "present, 4) detailed investigation by area (not by source), "
-                "5) contradictions & limitations, 6) conclusions (nothing not "
-                "established above), 7) recommendations ONLY if the question asked "
-                "for them, tagged [recommendation], 8) unresolved questions, "
-                "9) numbered source list (only URLs marked fetched, with what each "
-                "was used for). ")
+                "5) '## " + _h2 + "', 6) conclusions (nothing not established "
+                "above), 7) recommendations ONLY if the question asked for them, "
+                "tagged [recommendation], 8) '## " + _h3 + "', 9) numbered source "
+                "list (only URLs marked fetched, with what each was used for). ")
         synth_prompt = (self.P_SYNTH.replace("{LANG}", "Russian" if lang == "ru" else "English").replace("{STRUCT}", _struct_txt) +
                         _depth_extra +
                         "\n\nORIGINAL QUESTION: " + query[:1200] +
