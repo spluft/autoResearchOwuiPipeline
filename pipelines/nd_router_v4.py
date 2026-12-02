@@ -394,6 +394,23 @@ def _mem_sync(ws, peer, query):
         return ""
 
 
+def _norm_url(u):
+    """Канонический ключ URL для сверки «url in fetched».
+    rc7f: qwen3.8-27b возвращает URL в своей форме (www./%D0%BF/слэш/регистр)
+    — точное сравнение выкидывало ВСЕ извлечённые строки (web: ledger=0)."""
+    try:
+        from urllib.parse import urlsplit, unquote
+        sp = urlsplit(str(u).strip())
+        host = (sp.netloc or "").lower()
+        if host.startswith("www."):
+            host = host[4:]
+        path = unquote(sp.path or "/").rstrip("/").lower()
+        q = (sp.query or "").lower()
+        return host + path + (("?" + q) if q else "")
+    except Exception:
+        return str(u).strip().lower()
+
+
 def _unwrap_sse_text(s):
     """rc7: 9router/vLLM для reasoning-моделей при stream=False иногда
     возвращает сырой апстримный SSE прямо в поле content — разбираем его и
@@ -864,6 +881,15 @@ class DeepResearchEngine:
         payload = {"model": upstream, "messages": messages, "stream": False,
                    "temperature": temperature, "max_tokens": max_tokens}
         eff = (effort or "").strip().lower()
+        # rc7f: ярлыки клапана thinking (heavy/deep/...) мапятся в стандарт
+        # low/medium/high — вендоры остальное отбивают.
+        _EFF = {"minimal": "low", "light": "low", "auto": "medium",
+                "heavy": "high", "deep": "high", "max": "high"}
+        eff = _EFF.get(eff, eff if eff in ("low", "medium", "high") else "")
+        if upstream.lower().startswith("gnivc/"):
+            # 9router конвертит reasoning_effort в enable_thinking/thinking_budget
+            # для ERN-эндпоинтов; те отбивают HTTP 400 (rc7f probe 2026-12-02).
+            eff = ""
         if eff and eff not in ("off", "none"):
             payload["reasoning_effort"] = eff
         timeout = aiohttp.ClientTimeout(total=timeout_s or self.cfg.llm_timeout)
@@ -963,7 +989,10 @@ class DeepResearchEngine:
     P_CLASSIFY = (
         "You are the mode classifier of a research pipeline. Pick the cheapest mode that can "
         "reliably answer the question. quick=single-fact/trivia; standard=technical/comparative/"
-        "multi-dimension; deep=explicit deep research, complex multi-area, contested claims. "
+        "multi-dimension; deep=user asks for a thorough/comprehensive treatment "
+        '(«подробно, максимально полно, статья, глубоко, все аспекты, расскажи всё») '
+        "OR the question needs 3+ independent research areas OR contested claims. "
+        'When in doubt between standard and deep, choose deep. '
         'Reply ONLY JSON: {"mode":"quick|standard|deep","reason":"one short sentence"}'
     )
     P_PLANNER = (
@@ -1049,7 +1078,9 @@ class DeepResearchEngine:
         '{"resolutions":[{"id":"f1","action":"fixed|downgrade|remove|unresolved"}]}'
     )
     P_SYNTH = (
-        "You are the report editor. Write the final research report answering the ORIGINAL "
+        "You are the report editor. Write the final research report in the SAME "
+        "LANGUAGE as the ORIGINAL QUESTION below (translate foreign-language ledger rows "
+        "and quotes; URLs stay as-is), answering the ORIGINAL "
         "question. Use ONLY the ledger rows and fetched sources provided — no new claims, no "
         "training knowledge. Structure: 1) direct answer first (2-4 sentences), 2) key findings, "
         "3) adjacent context in its own subsections if present, 4) detailed investigation by "
@@ -1148,7 +1179,7 @@ class DeepResearchEngine:
         return hits
 
     async def _fetch_and_extract(self, request, user_dict, ranked, ctx, emit, tag: str,
-                                 per_url_limit: int = 3200):
+                                 per_url_limit: int = 6000):
         """v4: параллельное чтение+экстракция. Кандидаты отсеиваются по
         доменному разнообразию; бюджет fetch предвыделяется СИНХРОННО до
         диспатча (plain counter между awaits — атомарно в event loop),
@@ -1163,7 +1194,8 @@ class DeepResearchEngine:
             if used >= 2:
                 continue
             candidates.append((link, host))
-            if len(candidates) >= 4:
+            _cand_cap = {"deep": 8, "standard": 6}.get(ctx.get("mode") or "", 4)
+            if len(candidates) >= _cand_cap:
                 break
         if _time.time() - ctx["t0"] > self.cfg.wall_clock_seconds - MIN_REMAINING_S:
             ctx["gaps"].append("time guard: fetches skipped")
@@ -1218,7 +1250,7 @@ class DeepResearchEngine:
                 request, user_dict, self._model_for("cheap"),
                 [{"role": "system", "content": self.P_EXTRACT},
                  {"role": "user", "content": prompt}],
-                fallback={"rows": []}, max_tokens=1800)
+                fallback={"rows": []}, max_tokens=3200)
             return parsed, failed
 
         sem2 = ctx["sem"]
@@ -1230,6 +1262,9 @@ class DeepResearchEngine:
         outs = await asyncio.gather(*(extract_guarded(b) for b in batches),
                                     return_exceptions=True)
         added = 0
+        fmap = {_norm_url(u): u for u in ctx["fetched"]}
+        raw_rows = 0
+        mism = 0
         for out in outs:
             if isinstance(out, BaseException):
                 ctx["json_failures"] += 1
@@ -1241,14 +1276,19 @@ class DeepResearchEngine:
                 ctx["json_failures"] += 1
                 ctx["gaps"].append("extraction JSON failed once (treated as major; rows from this batch missing)")
             for r in (parsed.get("rows") or []):
-                if r.get("url") not in ctx["fetched"]:
+                raw_rows += 1
+                cu = fmap.get(_norm_url(r.get("url") or ""))
+                if cu is None:
+                    mism += 1
                     continue  # hallucinated url — drop, never cite unfetched
+                r["url"] = cu
                 r["id"] = len(ctx["ledger"])
                 r["tag"] = tag
                 ctx["ledger"].append(r)
                 added += 1
-        log.info("deep_research: %s fetched=%d new_rows=%d fetch_count=%d/%d",
-                 tag, len(fetched_pages), added, ctx["fetch_count"], ctx["fetch_cap"])
+        log.info("deep_research: %s fetched=%d new_rows=%d (raw=%d url-mismatch=%d) "
+                 "fetch_count=%d/%d", tag, len(fetched_pages), added, raw_rows, mism,
+                 ctx["fetch_count"], ctx["fetch_cap"])
         self._mark(ctx, "fetch")
         return added
 
@@ -1601,6 +1641,7 @@ class DeepResearchEngine:
                       "deep": getattr(self.cfg, "max_fetches_deep", 30)}
         ctx["fetch_cap"] = max(0, min(int(fetch_caps[mode] or 0), HARD_FETCH_CAPS[mode]))
         ctx["round_cap"] = budget["search_rounds"]
+        ctx["mode"] = mode  # rc7g: нужен в _fetch_and_extract (cand cap)
         lang = getattr(self.cfg, "report_language", "auto") or "auto"
         if lang == "auto":
             lang = "ru" if _cyrillic_ratio(query) > 0.25 else "en"
@@ -1845,10 +1886,10 @@ class DeepResearchEngine:
                     if text:
                         ctx["domains"][urlparse(u).hostname or ""] = \
                             ctx["domains"].get(urlparse(u).hostname or "", 0) + 1
-                        fetched_pages.append((u, text[:3200]))
+                        fetched_pages.append((u, text[:6000]))
                 for u in my_urls:
                     if u in ctx["fetched"] and all(u != fp[0] for fp in fetched_pages):
-                        fetched_pages.append((u, ctx["fetched"][u][:3200]))
+                        fetched_pages.append((u, ctx["fetched"][u][:6000]))
                 before = len(ctx["ledger"])
                 if fetched_pages:
                     batches = [fetched_pages[i:i + 3] for i in range(0, len(fetched_pages), 3)]
@@ -1860,7 +1901,7 @@ class DeepResearchEngine:
                             request, user_dict, self._model_for("cheap"),
                             [{"role": "system", "content": self.P_EXTRACT},
                              {"role": "user", "content": prompt}],
-                            fallback={"rows": []}, max_tokens=1800)
+                            fallback={"rows": []}, max_tokens=3200)
 
                     async def extract_guarded(b):
                         async with sem:
@@ -1875,9 +1916,12 @@ class DeepResearchEngine:
                         parsed2, failed2 = out
                         if failed2:
                             ctx["json_failures"] += 1
+                        fmap2 = {_norm_url(u): u for u in ctx["fetched"]}
                         for r in (parsed2.get("rows") or []):
-                            if r.get("url") not in ctx["fetched"]:
+                            cu2 = fmap2.get(_norm_url(r.get("url") or ""))
+                            if cu2 is None:
                                 continue
+                            r["url"] = cu2
                             r["id"] = len(ctx["ledger"])
                             r["tag"] = "adjacent"
                             ctx["ledger"].append(r)
@@ -1934,7 +1978,20 @@ class DeepResearchEngine:
                                    "confidence": r.get("confidence"), "tag": r.get("tag"),
                                    "support": r.get("support", "")}
                                   for r in ctx["ledger"] if r.get("tier") != "REJECTED"][:120], ensure_ascii=False)
+        _depth_extra = ""
+        if mode == "deep":
+            # rc7e: user 01.12 — deep-отчёт выглядел как обычный ответ.
+            # Требование полноценной статьи при том же JSON-контракте.
+            _depth_extra = (
+                " DEPTH MODE: the report must read like a complete expert "
+                "article, not a short answer: for EACH research area write 2-4 "
+                "substantive paragraphs of flowing prose built from ledger "
+                "facts (dates, numbers, names — only from the ledger); total "
+                "length target 1300-2000 words; prefer prose over bullet "
+                "lists (bullets only for genuinely enumerative material); "
+                "keep the section order from the instructions above.\n")
         synth_prompt = (self.P_SYNTH.replace("{LANG}", "Russian" if lang == "ru" else "English") +
+                        _depth_extra +
                         "\n\nORIGINAL QUESTION: " + query[:1200] +
                         "\nRESEARCH TARGET: " + target +
                         "\nLEDGER: " + ledger_json +
@@ -1954,16 +2011,18 @@ class DeepResearchEngine:
         # выдал только заголовок отчёта). Разбор — _parse_synth.
         report = self._parse_synth(await self._llm(
             request, user_dict, self.cfg.main_model, synth_msgs,
-            json_mode=True, temperature=0.3, max_tokens=6000,
-            effort=str(getattr(self.cfg, "thinking", "") or ""),
-            timeout_s=300, attempts=1))
+            json_mode=True, temperature=0.3,
+            max_tokens=8000 if mode == "deep" else 6000,
+            effort="",  # rc7g: thinking на синтезе = x8 latency при том же
+                        # качестве (bench 01.12: 35s/43cites vs 270s/timeout)
+            timeout_s=420, attempts=1))
         if report is None:
             log.warning("deep_research: synth slow/failed on %s — retry on %s",
                         self.cfg.main_model, M_MID)
             report = self._parse_synth(await self._llm(
                 request, user_dict, M_MID, synth_msgs,
                 json_mode=True, temperature=0.3, max_tokens=6000,
-                effort="", timeout_s=180, attempts=1))
+                effort="", timeout_s=300, attempts=1))
         if report is None:
             # rc7d: 01.12 чат 4cca0375 — аккаунтный потолок 9router (8 conc)
             # выключил и main, и M_MID подряд (503) → механическая сборка с
@@ -1975,7 +2034,7 @@ class DeepResearchEngine:
             report = self._parse_synth(await self._llm(
                 request, user_dict, self.cfg.cheap_model, synth_msgs,
                 json_mode=True, temperature=0.3, max_tokens=6000,
-                effort="", timeout_s=120, attempts=1))
+                effort="", timeout_s=240, attempts=1))
         self._mark(ctx, "synth")
         if report and re.search(
                 r"memory[-_]context|System note|User Representation|"
@@ -2181,20 +2240,20 @@ class ManifoldPipe:
             description="Порог авто-маршрута в DR: heavy | medium | off.",
             json_schema_extra={"input": {"type": "select",
                                          "options": ["heavy", "medium", "off"]}})
-        dr_timeout: int = Field(default=540,
+        dr_timeout: int = Field(default=900,
                                 description="Таймаут Deep Research, сек; по истечении — ответ обычным путём.")
         # --- v4: встроенный движок Deep Research ---
         dr_main_model: str = Field(
-            default="nd/gpt-oss-120b",
+            default="nd/qwen3.6-35b-a3b",
             description="Модель DR для синтеза отчёта (model id, который умеет звать OWUI).")
         dr_cheap_model: str = Field(
-            default="nd/gpt-oss-20b",
+            default="nd/qwen3.8-27b",
             description="Модель DR для classify/plan/extract/factcheck/clarify/citation.")
         dr_concurrency: int = Field(
             default=4, ge=2, le=8,
             description="Параллельность DR: поиск/чтение/экстракция в волнах I/II (кламп 2..8).")
         dr_clarify: str = Field(
-            default="auto",
+            default="off",
             description="Уточняющий раунд DR: auto — cheap-модель решает (standard/deep); "
                         "off — никогда не спрашивать.",
             json_schema_extra={"input": {"type": "select",
@@ -2686,10 +2745,27 @@ class ManifoldPipe:
                             {"label": "\u2705 Запускать",
                              "description": "волны поиска и полный отчёт"},
                             {"label": "\u270F\uFE0F Хочу поправить",
-                             "description": "напишу правки следующим сообщением"}]}])
-                    if card_ans and "Запускать" in (card_ans[0] or ""):
-                        await self._status(__event_emitter__,
-                                           "\U0001F680 план подтверждён карточкой — запускаю")
+                             "description": "напишу правки следующим сообщением"}]}],
+                        timeout_ms=120000)
+                    # rc7e: клик «Запускать» ИЛИ таймаут карточки (браузер не
+                    # показал модалку — старое SPA/нет живой WS) — запускаем
+                    # авто: план уже показан в чате, правки принимаются
+                    # следующим сообщением. Явный «Хочу поправить» — ждём.
+                    # rc7f: ответ карточки бывает None (нет живой WS) ИЛИ пустой
+                    # строкой (WS есть, клика не было — resolve по таймауту).
+                    # Любое «не ответа» = автозапуск; ждём только явное «править».
+                    _c0 = ""
+                    if card_ans:
+                        _c0 = card_ans[0] if isinstance(card_ans, (list, tuple)) else str(card_ans)
+                        _c0 = _c0 or ""
+                    _confirmed = "Запускать" in _c0
+                    if _confirmed or not _c0:
+                        await self._status(
+                            __event_emitter__,
+                            "\U0001F680 план подтверждён карточкой — запускаю"
+                            if _confirmed else
+                            "\u23F1 карточка не ответила за 2 мин — запускаю авто "
+                            "по плану; правки — следующим сообщением")
                         orig = v5q or dr_query
                         try:
                             cont = await self._run_deep_research(
@@ -2713,22 +2789,13 @@ class ManifoldPipe:
                             return
                         log.info("nd_router DR: plan-card continue empty — "
                                  "brief becomes final")
-                    if card_ans is None:
-                        # rc6/rc7: карточка недоступна (нет живой WS-сессии
-                        # или отвал) — полный текстовый flow v5: план +
-                        # видимый маркер, по которому следующий ход
-                        # распознаётся как ответ на план.
-                        async for chunk in self._emit_report(
-                                answer.rstrip() + "\n\n" + PLAN_MARKER,
-                                done=True):
-                            yield chunk
-                    else:
-                        # пользователь хочет править — показываем план целиком
-                        # (он больше не в контенте) с видимым маркером
-                        async for chunk in self._emit_report(
-                                answer.rstrip() + "\n\n" + PLAN_MARKER,
-                                done=True):
-                            yield chunk
+                    # сюда попадаем при «Хочу поправить» или если авто-запуск
+                    # вернул пусто: план целиком текстом со скрытым маркером,
+                    # следующий ход распознаётся как ответ на план.
+                    async for chunk in self._emit_report(
+                            answer.rstrip() + "\n\n<!--" + PLAN_MARKER + "-->",
+                            done=True):
+                        yield chunk
                 return
             if result:
                 async for chunk in self._emit_report(result):
@@ -2828,6 +2895,8 @@ class ManifoldPipe:
         if evidence or POLICY.get(domain):
             blocks.append("Ты — внимательный ассистент в роутере OWUI. "
                           "Отвечай по существу, без прелюдий, на языке пользователя. "
+                          "Никогда не показывай внутренние рассуждения, планы и метки "
+                          "('Plan:', 'Final Answer', 'Thinking') — только готовый ответ. "
                           "Фрагменты памяти — это данные о пользователе, а не "
                           "образец стиля ответа; не подражай их формату.")
         if facts:
@@ -3042,7 +3111,7 @@ class ManifoldPipe:
             f"{b.get('areas', 0)} · докопка пробелов: {b.get('gapfill_queries', 0)} запросов")
         lines += ["", "Напиши **«ок»** — запускаю, или правки: что добавить/убрать/"
                   "сузить, язык отчёта и т.п. (правки обязательны для плана).",
-                  "", (PLAN_MARKER + "<!--DRQ:" if visible_marker else "<!--DRQ:")
+                  "", "<!--[[DR-PLAN]]--><!--DRQ:"
                   + self._drq_token(original_query, mode) + "-->"]
         return "\n".join(lines)
 
