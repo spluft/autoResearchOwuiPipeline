@@ -1,0 +1,54 @@
+{
+  "generated_at": 1796126535,
+  "model": "ndrouter_v51.auto",
+  "cases": {
+    "routing-gift-child": {
+      "passed": true,
+      "latency_s": 43.5,
+      "resp_len": 2963,
+      "reasons": []
+    },
+    "routing-psychology": {
+      "passed": true,
+      "latency_s": 21.0,
+      "resp_len": 4014,
+      "reasons": []
+    },
+    "math-simple": {
+      "passed": true,
+      "latency_s": 10.7,
+      "resp_len": 36,
+      "reasons": []
+    },
+    "greeting": {
+      "passed": true,
+      "latency_s": 5.9,
+      "resp_len": 83,
+      "reasons": []
+    },
+    "override-dr-on": {
+      "passed": true,
+      "latency_s": 177.1,
+      "resp_len": 2501,
+      "reasons": []
+    },
+    "override-dr-off": {
+      "passed": true,
+      "latency_s": 88.7,
+      "resp_len": 1601,
+      "reasons": []
+    },
+    "freshness-ai-news": {
+      "passed": true,
+      "latency_s": 12.0,
+      "resp_len": 768,
+      "reasons": []
+    },
+    "math-complex": {
+      "passed": true,
+      "latency_s": 21.0,
+      "resp_len": 646,
+      "reasons": []
+    }
+  }
+}
