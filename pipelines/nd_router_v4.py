@@ -2342,7 +2342,7 @@ class ManifoldPipe:
     def __init__(self):
         self.valves = self.Valves()
 
-    def pipes(self):
+    async def pipes(self):
         return [
             {"id": "auto", "name": " · авто"},
             {"id": "chat", "name": " · чат (fast)"},
