@@ -2,6 +2,23 @@
 
 All notable changes to this repository. Format loosely follows Keep a Changelog.
 
+## [0.2.1] — 2026-12-09 — OWUI 0.14 compatibility + DR gate fix
+
+- **OWUI 0.14 async entry points**: `pipes()` is now `async def` — 0.14's
+  `upgrade_source` only auto-converts classes literally named `Pipe`, so the
+  `ManifoldPipe` alias bypassed it and `require_async_methods` rejected the
+  manifold with HTTP 400, unregistering the pipe entirely (selector showed
+  only the ghost custom-model row → `Model '' was not found`).
+- **DR gate no longer strands research-style health/analysis queries**: Deep
+  Research fired only on `domain=research + depth=heavy`; "проведи детальное
+  исследование параметров ребёнка" classified `health|work/light` was routed
+  to flash. Added `RESEARCH_INTENT_RE` (explicit research phrasing) which
+  lifts `depth` to `heavy` and opens the gate for non-chat domains on heavy+
+  intent; health/analysis also enter DR on heavy+fresh. Everyday health
+  questions without an explicit research ask still take the light path.
+- Verified live: research request → `deep_ok=True want_dr=True`, engine
+  `mode=deep`; light chat → `want_dr=False`.
+
 ## [0.2.0] — 2026-12-02 — release (prod), squashed master
 
 - **Adaptive report structure (rc7i/j/k)**: the planner now designs the report

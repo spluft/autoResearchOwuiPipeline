@@ -79,6 +79,17 @@ FORCE_SEARCH_RE = re.compile(
     r"(найди|погугли|поищи|свежи|новост|актуальн|последн(ие|ю)|посмотри в интернет|в интернет\w*|translate\.google|сколько сейчас|курс (доллара|евро|валют))",
     re.IGNORECASE)
 
+# v5.2: явное исследовательское намерение пользователя — «проведи детальное
+# исследование» не должно зависеть от настроения малого судьи: поднимает depth
+# до heavy и открывает DR-ворота для health/analysis (бытовой health-вопрос
+# без такого маркера в DR не улетает).
+RESEARCH_INTENT_RE = re.compile(
+    r"(провед[ии].{0,30}исследован|детально[е ]+исследов|глубок[аое ]+исследов"
+    r"|миров[а-яё]*\s(исследован|данн)|передов[а-яё]*\sметодик"
+    r"|обзор\s(литератур|источник)|систематическ[а-яё]+\sобзор"
+    r"|последни[а-яё]+\s(медицинск[а-яё]+\s)?данн[а-яё]+)",
+    re.IGNORECASE)
+
 # слэш-команды тумблера Deep Research (в начале сообщения)
 DR_ON_RE = re.compile(r"^\s*/(dr|research|deep|др)\b[:\s,]*", re.IGNORECASE)
 DR_OFF_RE = re.compile(r"^\s*/(dr-off|fast|no-dr|быстро|др-офф)\b[:\s,]*", re.IGNORECASE)
@@ -2617,6 +2628,12 @@ class ManifoldPipe:
             personal = cls["personal"]
             if not (text and FORCE_SEARCH_RE.search(text)):
                 domain = _reclassify(domain, fresh)
+            # v5.2: явное исследовательское намерение пользователя важнее
+            # малого судьи — он стабильно занижал «проведи исследование» до light
+            if text and RESEARCH_INTENT_RE.search(text) and depth != "heavy":
+                log.info("nd_router: research-intent override: depth %s -> heavy",
+                         depth)
+                depth = "heavy"
         elif mode in MANUAL:
             m = MANUAL[mode]
             domain, depth, fresh, personal = m["domain"], m["depth"], False, False
@@ -2632,8 +2649,17 @@ class ManifoldPipe:
         # --- этап 2.5: маршрут в Deep Research (встроенный движок) ---
         trigger = str(getattr(self.valves, "dr_trigger_depth", "heavy")).lower()
         dr_enabled = bool(getattr(self.valves, "enable_deep_research", True)) and trigger != "off"
-        deep_ok = domain == "research" and (
-            depth == "heavy" or (trigger == "medium" and depth == "medium"))
+        # v5.2: health/analysis с тяжёлым запросом тоже идут в DR — «исследуй
+        # мировые данные по здоровью ребёнка» это legit-DR, а не Q&A. Для них
+        # обязателен дополнительный сигнал (явный запрос исследования или
+        # свежесть данных), чтобы бытовые health-вопросы не улетали в DR.
+        research_intent = bool(text and RESEARCH_INTENT_RE.search(text))
+        deep_ok = (domain == "research" and (
+            depth == "heavy" or (trigger == "medium" and depth == "medium"))) or (
+            domain in ("health", "analysis") and depth == "heavy"
+            and (research_intent or fresh)) or (
+            domain not in ("chat", "code", "math") and depth == "heavy"
+            and research_intent)
         want_dr = dr_pref == "on" or (dr_pref == "auto" and dr_enabled and deep_ok)
         # v5: ответ на план-бриф (подтверждение/правки) — явное DR-намерение,
         # не зависит от классификатора: «ок» само по себе light.
