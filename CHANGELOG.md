@@ -24,6 +24,14 @@ All notable changes to this repository. Format loosely follows Keep a Changelog.
   attached_files is stripped for classify/intent and rotated to the tail of
   the DR query (instruction first, docs after, 60k cap) — DR still reads the
   documents.
+- **RAG template (the real culprit)**: with retrieval on, OWUI rewrites the
+  last user message to `rag_template(…<context>docs</context>) + "\n" +
+  original text` (`middleware.add_or_update_user_message append=False`) —
+  the classifier saw the English task template + 9-doc dump and kept voting
+  health/light. Now the message is split at the LAST `</context>`: the text
+  after it is the query (classifier/intent), the blob is rotated to the tail
+  of the DR query so the engine still reads the sources. Verified live with
+  the prod rag.template replica: work/heavy -> want_dr=True.
 - Verified live: research request → `deep_ok=True want_dr=True`, engine
   `mode=deep`; light chat → `want_dr=False`.
 

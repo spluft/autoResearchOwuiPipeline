@@ -152,13 +152,32 @@ _ATTACHED_RE = re.compile(r"\s*<attached_files>\n?.*?\n?</attached_files>\s*",
                           re.S | re.I)
 
 
+_RAG_CLOSE = "</context>"
+
+
+def _split_rag(t):
+    """Return (query, rag_blob). When RAG/retrieval is on, OWUI prepends the
+    rag template (…<context>docs</context>) to the last user message
+    (middleware.add_or_update_user_message append=False) — the real user text
+    follows the LAST </context>. Splitting there keeps the classifier on the
+    instruction instead of a 9-document dump (chat 3dab60e7: health/light)."""
+    t = t or ""
+    i = t.rfind(_RAG_CLOSE)
+    if i == -1:
+        return t, ""
+    return t[i + len(_RAG_CLOSE):].strip(), t[:i + len(_RAG_CLOSE)]
+
+
 def _strip_owui_memory(t):
     """OWUI personalization injects <memory_context> into the user message
     before pipes run; the pipe must not treat it as query/DR material.
     <attached_files> (RAG docs) is stripped for the same reason — the DR
-    engine reads files by id, the classifier must see only the instruction."""
+    engine reads files by id, the classifier must see only the instruction.
+    The rag-template blob (everything up to the last </context>) is stripped
+    too — retrieval context is not the query."""
     t = _OUI_MEM_RE.sub(" ", t or "")
     t = _ATTACHED_RE.sub(" ", t)
+    t = _split_rag(t)[0]
     return re.sub(r"[ \t]{2,}", " ", t).strip()
 
 
@@ -179,12 +198,11 @@ def _last_user_full(body):
     for m in reversed(body.get("messages", [])):
         if m.get("role") == "user" and isinstance(m.get("content"), str):
             t = _OUI_MEM_RE.sub(" ", m["content"])
+            query, rag = _split_rag(t)
             mo = _ATTACHED_RE.search(t)
-            if mo:
-                docs = mo.group(0).strip()
-                rest = (t[:mo.start()] + " " + t[mo.end():]).strip()
-                t = (rest + "\n\n" + docs) if rest else docs
-            t = re.sub(r"[ \t]{2,}", " ", t).strip()
+            docs = mo.group(0).strip() if mo else ""
+            parts = [p for p in (query.strip(), docs, rag) if p]
+            t = re.sub(r"[ \t]{2,}", " ", "\n\n".join(parts)).strip()
             if t:
                 return t[:60000]
     return ""
