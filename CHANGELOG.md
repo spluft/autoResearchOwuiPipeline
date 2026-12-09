@@ -16,6 +16,14 @@ All notable changes to this repository. Format loosely follows Keep a Changelog.
   lifts `depth` to `heavy` and opens the gate for non-chat domains on heavy+
   intent; health/analysis also enter DR on heavy+fresh. Everyday health
   questions without an explicit research ask still take the light path.
+- **Attached-file context no longer crowds out the instruction**: OWUI injects
+  RAG docs as `<attached_files>…</attached_files>` at the head of the last
+  user message; `_last_user` kept only the first 4000 chars = pure document
+  dump, so "проведи детальное исследование" never reached the classifier or
+  `RESEARCH_INTENT_RE` (chat 3dab60e7 retried -> health/light again). Now
+  attached_files is stripped for classify/intent and rotated to the tail of
+  the DR query (instruction first, docs after, 60k cap) — DR still reads the
+  documents.
 - Verified live: research request → `deep_ok=True want_dr=True`, engine
   `mode=deep`; light chat → `want_dr=False`.
 

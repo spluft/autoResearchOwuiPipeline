@@ -144,12 +144,21 @@ def _norm(q):
 
 _OUI_MEM_RE = re.compile(r"<memory[_-]context\b[^>]*>.*?</memory[_-]context\s*>",
                          re.S | re.I)
+# OWUI prepends RAG/file context to the last user message; it must not crowd
+# the real instruction out of the classifier window (2026-12-09 chat
+# 3dab60e7: 9 attached docs ate the first 4000 chars, "проведи детальное
+# исследование" was cut -> judged health/light instead of DR).
+_ATTACHED_RE = re.compile(r"\s*<attached_files>\n?.*?\n?</attached_files>\s*",
+                          re.S | re.I)
 
 
 def _strip_owui_memory(t):
     """OWUI personalization injects <memory_context> into the user message
-    before pipes run; the pipe must not treat it as query/DR material."""
+    before pipes run; the pipe must not treat it as query/DR material.
+    <attached_files> (RAG docs) is stripped for the same reason — the DR
+    engine reads files by id, the classifier must see only the instruction."""
     t = _OUI_MEM_RE.sub(" ", t or "")
+    t = _ATTACHED_RE.sub(" ", t)
     return re.sub(r"[ \t]{2,}", " ", t).strip()
 
 
@@ -158,7 +167,26 @@ def _last_user(body):
         if m.get("role") == "user" and isinstance(m.get("content"), str):
             t = _strip_owui_memory(m["content"])
             if t:
-                return t[:4000]
+                return t[:8000]
+    return ""
+
+
+def _last_user_full(body):
+    """Last user message with <attached_files> PRESERVED but rotated to the
+    tail: instruction first, docs after. DR reads the docs from the query
+    string; head-window consumers still see the instruction (chat with 9
+    docs, 2026-12-09)."""
+    for m in reversed(body.get("messages", [])):
+        if m.get("role") == "user" and isinstance(m.get("content"), str):
+            t = _OUI_MEM_RE.sub(" ", m["content"])
+            mo = _ATTACHED_RE.search(t)
+            if mo:
+                docs = mo.group(0).strip()
+                rest = (t[:mo.start()] + " " + t[mo.end():]).strip()
+                t = (rest + "\n\n" + docs) if rest else docs
+            t = re.sub(r"[ \t]{2,}", " ", t).strip()
+            if t:
+                return t[:60000]
     return ""
 
 
@@ -2684,7 +2712,7 @@ class ManifoldPipe:
                                f"🧭 {domain}/{depth} → 🚀 Deep Research ({dr_mode})")
             # v4 clarify: если ассистент заканчивался маркером уточнения —
             # склеиваем исходный запрос с ответом пользователя (1 раунд)
-            dr_query = text or raw_text
+            dr_query = _last_user_full(body) or text or raw_text
             v5q, v5hint = _extract_drq(body)
             if v5q:
                 # v5: это подтверждение/правки ПЛАНА — восстанавливаем исходный
