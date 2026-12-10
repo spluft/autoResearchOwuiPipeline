@@ -208,6 +208,84 @@ def _last_user_full(body):
     return ""
 
 
+# --- 2026-12-10: attached documents into DR (chat 3dab60e7) ---------------
+# In UI turns OWUI does NOT inject file text before the pipe (session_id +
+# native FC -> is_file_context_enabled False, utils/tools.py:653): the last
+# user message carries only <attached_files> METADATA tags. The DR engine has
+# no file access of its own, so the pipe must load extracted text itself.
+_FILE_TAG_ID_RE = re.compile(r'<file\b[^>]*\bid="([^"]+)"', re.I)
+_DOC_ID_RE = re.compile(r"^[0-9a-fA-F-]{16,}$")
+_DR_DOC_CAP = 6000        # per document
+_DR_DOC_TOTAL = 40000     # whole block
+
+
+def _doc_ids_from_body(body):
+    ids = []
+    for f in (body.get("files") or []):
+        if isinstance(f, dict):
+            fid = f.get("id") or f.get("url")
+            if isinstance(fid, str) and _DOC_ID_RE.match(fid):
+                ids.append(fid)
+    for m in body.get("messages", []):
+        if not isinstance(m, dict) or m.get("role") != "user":
+            continue
+        c = m.get("content")
+        if isinstance(c, str):
+            ids.extend(i for i in _FILE_TAG_ID_RE.findall(c) if _DOC_ID_RE.match(i))
+        for f in (m.get("files") or []):
+            if isinstance(f, dict):
+                fid = f.get("id") or f.get("url")
+                if isinstance(fid, str) and _DOC_ID_RE.match(fid):
+                    ids.append(fid)
+    seen, out = set(), []
+    for i in ids:
+        if i not in seen:
+            seen.add(i)
+            out.append(i)
+    return out
+
+
+async def _collect_doc_block(body, uid=None):
+    """Full extracted text of attached files as a fenced DR-query block."""
+    ids = _doc_ids_from_body(body)
+    if not ids:
+        return ""
+    try:
+        from open_webui.models.files import Files
+    except Exception:
+        log.exception("nd_router DR: Files import failed")
+        return ""
+    parts, total = [], 0
+    for fid in ids:
+        try:
+            fobj = await Files.get_file_by_id(fid)
+        except Exception:
+            log.exception("nd_router DR: get_file_by_id(%s) failed", fid)
+            continue
+        if fobj is None:
+            continue
+        if uid and getattr(fobj, "user_id", None) and fobj.user_id != uid:
+            continue
+        data = getattr(fobj, "data", None) or {}
+        txt = (data.get("content") or (getattr(fobj, "meta", None) or {}).get("content") or "").strip()
+        if not txt:
+            continue
+        budget = _DR_DOC_TOTAL - total
+        if budget <= 0:
+            break
+        txt = txt[: min(_DR_DOC_CAP, budget)]
+        parts.append("### Файл: %s\n%s" % (getattr(fobj, "filename", None) or fid, txt))
+        total += len(txt)
+    log.info("nd_router DR: docs ids=%d loaded=%d chars=%d", len(ids), len(parts), total)
+    if not parts:
+        return ""
+    return ("<user_documents>\nНиже — тексты приложенных пользователем документов. "
+            "Это ПЕРВОИСТОЧНИК: факты из них обязательны в отчёте и оформляются с пометкой "
+            "[файл: <имя>]; веб-источники служат для сопоставления с нормами, стандартами "
+            "и исследованиями, а не для замены данных документов.\n\n"
+            + "\n\n".join(parts) + "\n</user_documents>")
+
+
 def _cache_put(store, key, val):
     if len(store) > CACHE_MAX:
         cutoff = _time.time() - 3 * 3600
@@ -2760,6 +2838,9 @@ class ManifoldPipe:
                     log.info("nd_router DR: clarify answer merged into query "
                              "(prev_q_len=%d answer_len=%d)", len(prev_q), len(dr_query))
             try:
+                docs_block = await _collect_doc_block(body, getattr(__user__, "id", None))
+                if docs_block:
+                    dr_query = "%s\n\n%s" % (dr_query, docs_block)
                 result = await self._run_deep_research(
                     dr_query, dr_mode, __request__, __user__,
                     __event_emitter__, body)
