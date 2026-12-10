@@ -2106,32 +2106,42 @@ class DeepResearchEngine:
         # rc7: json_mode — единственный надёжный «лекарь» от monologue-dump у
         # gpt-oss (наблюдение 01.12: 120b слил весь бюджет 4000 в англ. план и
         # выдал только заголовок отчёта). Разбор — _parse_synth.
+        # v5.2.3: фикс «рукописного финала». Наблюдение 09.12 (чат 3dab60e7):
+        # генерация deep-отчёта >240с => фикс. 240/180/150 не давали никому
+        # дописать отчёт, а вторая очередь дублировала main (main==M_MID) —
+        # три timeout и «сборка без LLM-синтеза», финал вырывали вручную
+        # подсказкой OWUI. Теперь synth получает реально оставшийся wall-clock
+        # (кап 600с, резерв на критика/цитаты), дубль той же модели пропускается.
+        def _synth_timeout(reserve):
+            left = self.cfg.wall_clock_seconds - (_time.time() - ctx["t0"])
+            return int(max(120, min(600, left - reserve)))
         report = self._parse_synth(await self._llm(
             request, user_dict, self.cfg.main_model, synth_msgs,
             json_mode=True, temperature=0.3,
             max_tokens=8000 if mode == "deep" else 6000,
             effort="",  # rc7g: thinking на синтезе = x8 latency при том же
                         # качестве (bench 01.12: 35s/43cites vs 270s/timeout)
-            timeout_s=240, attempts=1))
-        if report is None:
+            timeout_s=_synth_timeout(360), attempts=1))
+        if report is None and M_MID != self.cfg.main_model:
             log.warning("deep_research: synth slow/failed on %s — retry on %s",
                         self.cfg.main_model, M_MID)
             report = self._parse_synth(await self._llm(
                 request, user_dict, M_MID, synth_msgs,
                 json_mode=True, temperature=0.3, max_tokens=6000,
-                effort="", timeout_s=180, attempts=1))
+                effort="", timeout_s=_synth_timeout(240), attempts=1))
         if report is None:
             # rc7d: 01.12 чат 4cca0375 — аккаунтный потолок 9router (8 conc)
             # выключил и main, и M_MID подряд (503) → механическая сборка с
             # сырыми английскими строками. Третья очередь — дешёвая модель:
             # шанс пройти после восстановления лимита + короче промпт не нужен,
-            # тот же JSON-контракт.
-            log.warning("deep_research: synth failed on %s too — last try on %s",
-                        M_MID, self.cfg.cheap_model)
+            # тот же JSON-контракт. v5.2.3: 150с для 27b-генерации было мало —
+            # тоже динамический таймаут.
+            log.warning("deep_research: synth failed on %s — last try on %s",
+                        self.cfg.main_model, self.cfg.cheap_model)
             report = self._parse_synth(await self._llm(
                 request, user_dict, self.cfg.cheap_model, synth_msgs,
                 json_mode=True, temperature=0.3, max_tokens=6000,
-                effort="", timeout_s=150, attempts=1))
+                effort="", timeout_s=_synth_timeout(120), attempts=1))
         self._mark(ctx, "synth")
         if report and re.search(
                 r"memory[-_]context|System note|User Representation|"
