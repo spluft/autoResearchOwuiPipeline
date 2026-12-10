@@ -1732,7 +1732,7 @@ class DeepResearchEngine:
     # ------------------------------------------------------------------ main
 
     async def run(self, query, mode_hint, emit, user_dict, history=None,
-                skip_gates=False):
+                skip_gates=False, docs=""):
         """Главный вход движка. Возвращает готовый отчёт (str) или ClarifyRequest.
         mode_hint: 'auto' | quick | standard | deep."""
         user_dict = user_dict or {}
@@ -1762,6 +1762,7 @@ class DeepResearchEngine:
                 str((history or {}).get("recent_assistants")
                     or (history or {}).get("last_assistant") or ""))),
             "support_line": "support pass: not run",
+            "docs": (docs or "")[:16000],
         }
 
         # 1) classify mode ------------------------------------------------
@@ -2168,6 +2169,11 @@ class DeepResearchEngine:
         synth_prompt = (self.P_SYNTH.replace("{LANG}", "Russian" if lang == "ru" else "English").replace("{STRUCT}", _struct_txt + _fmt) +
                         _depth_extra +
                         "\n\nORIGINAL QUESTION: " + query[:1200] +
+                        "\nUSER DOCUMENTS (PRIMARY EVIDENCE: every asked "
+                        "parameter must come from these texts when present; "
+                        "cite them inline as [файл: <filename>]; the web "
+                        "ledger is ONLY for norm comparison): " +
+                        (ctx.get("docs") or "none") +
                         "\nRESEARCH TARGET: " + target +
                         "\nLEDGER: " + ledger_json +
                         "\nFETCHED URLS (only these may be cited): " + fetched_json +
@@ -2230,6 +2236,9 @@ class DeepResearchEngine:
         if report is None:
             # never hard-fail: assemble a minimal honest report from the ledger
             report = self._fallback_report(target, ctx, sources, lang)
+            if ctx.get("docs"):
+                report += ("\n\n## Документы пользователя (выдержки)\n"
+                           + ctx["docs"][:14000])
         ctx["gates"]["F"] = "passed" if ctx["ledger"] else "no ledger"
 
         # Pass 3 critic + gap-fill loop
@@ -2664,12 +2673,18 @@ class ManifoldPipe:
                 last_assistant = c if isinstance(c, str) else ""
                 break
         engine = DeepResearchEngine(__request__, cfg)
+        # v5.2.4: тексты приложенных документов идут в движок ОТДЕЛЬНЫМ
+        # аргументом (не в query): движок режет query фрагментами [:1200] во
+        # всех промптах (классификация/clarify/synth), и вшитый в конец query
+        # блок документов обрезался — synth заявлял «документы пусты»
+        # (наблюдение 10.12, canary).
+        docs = await _collect_doc_block(body, getattr(__user__, "id", None))
         result = await asyncio.wait_for(
             engine.run(query, dr_mode, emitter,
                        __user__ if isinstance(__user__, dict) else {},
                        history={"last_assistant": last_assistant,
                                 "recent_assistants": _recent_assistant_blob(body)},
-                       skip_gates=skip_gates),
+                       skip_gates=skip_gates, docs=docs),
             timeout=int(self.valves.dr_timeout or 540))
         if isinstance(result, ClarifyRequest):
             log.info("nd_router DR: clarify requested (%d questions)",
@@ -2838,9 +2853,6 @@ class ManifoldPipe:
                     log.info("nd_router DR: clarify answer merged into query "
                              "(prev_q_len=%d answer_len=%d)", len(prev_q), len(dr_query))
             try:
-                docs_block = await _collect_doc_block(body, getattr(__user__, "id", None))
-                if docs_block:
-                    dr_query = "%s\n\n%s" % (dr_query, docs_block)
                 result = await self._run_deep_research(
                     dr_query, dr_mode, __request__, __user__,
                     __event_emitter__, body)
